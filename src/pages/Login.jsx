@@ -5,6 +5,7 @@ import { useForm } from '@mantine/form';
 import { IconAlertCircle, IconArrowRight, IconBuildingStore, IconChecklist, IconLock, IconReceipt2, IconShieldCheck, IconUser } from '@tabler/icons-react';
 import dayjs from 'dayjs';
 import { useAuth } from '../auth/AuthContext';
+import { canOpenPath } from '../auth/permissions';
 import { BRAND } from '../config';
 import { Logo } from '../components/Logo';
 
@@ -58,15 +59,21 @@ export default function Login() {
     },
   });
 
-  if (user) return <Navigate to={location.state?.from ?? '/'} replace />;
+  // Go back to the page that asked for a sign-in, but only if this user is allowed to open it.
+  const landing = (u) => {
+    const from = location.state?.from;
+    return from && canOpenPath(u, from.split('?')[0]) ? from : '/';
+  };
+
+  if (user) return <Navigate to={landing(user)} replace />;
 
   const submit = form.onSubmit(
     async ({ username, password }) => {
       setError(null);
       setLoading(true);
       try {
-        await login(username, password);
-        navigate(location.state?.from ?? '/', { replace: true });
+        const u = await login(username, password);
+        navigate(landing(u), { replace: true });
       } catch (e) {
         setError(e.message);
         setShake((n) => n + 1);

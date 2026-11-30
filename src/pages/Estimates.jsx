@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import {
-  ActionIcon, Alert, Anchor, Badge, Button, Card, Grid, Group, Modal, NumberInput, Paper, SegmentedControl,
-  Select, SimpleGrid, Stack, Table, Text, TextInput, Tooltip,
+  ActionIcon, Alert, Anchor, Badge, Box, Button, Card, Grid, Group, NumberInput, Paper, SegmentedControl,
+  Select, SimpleGrid, Stack, Text, TextInput, Tooltip,
 } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import {
@@ -11,21 +11,22 @@ import {
   IconTrash, IconX,
 } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
-import { useAction, useData } from '../data/hooks';
+import { useAction, useData, useOrnamentNames } from '../data/hooks';
 import { cancelEstimate, convertEstimate, createEstimate } from '../data/services';
 import { inScope, isToday, kycComplete, rateForDay, registerSummary } from '../data/selectors';
 import { computeLine, totals } from '../lib/calc';
 import { fmtDateTime, grams, inr, todayKey, maskAccount } from '../lib/format';
 import { digits, isPan } from '../lib/validators';
-import { ESTIMATE_STATUS, ORNAMENT_TYPES, PAN_THRESHOLD, PAYOUT_MODES, PURITY_GRADES, TXN_TYPES } from '../config';
+import { ESTIMATE_STATUS, PAN_THRESHOLD, PAYOUT_MODES, PURITY_GRADES, TXN_TYPES } from '../config';
 import { CustomerSelect, useWorkingBranch } from '../components/pickers';
 import { DataTable } from '../components/DataTable';
-import { Empty, PageHeader, SectionCard, StatusBadge } from '../components/ui';
+import { Empty, FormModal, PageHeader, SectionCard, StatusBadge } from '../components/ui';
 
 const NEW_LINE = { ornament: null, basis: 'cash', pcs: 1, gross: '', stone: 0, dust: 0, grade: '91.6', purity: 91.6, marginPct: 3 };
 
 function LineEditor({ rates, onAdd, initial }) {
   const [line, setLine] = useState(() => ({ ...NEW_LINE, ...initial }));
+  const ornamentNames = useOrnamentNames(line.ornament);
   const set = (k) => (v) => setLine((l) => ({ ...l, [k]: v }));
   const preview = rates ? computeLine({ ...line, gross: Number(line.gross) || 0 }, rates) : null;
   const gross = Number(line.gross) || 0;
@@ -43,7 +44,7 @@ function LineEditor({ rates, onAdd, initial }) {
     <Paper withBorder p="md" bg="var(--mantine-color-default-hover)">
       <Grid gutter="sm" align="flex-end">
         <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
-          <Select label="Ornament" placeholder="Select" data={ORNAMENT_TYPES} searchable value={line.ornament} onChange={set('ornament')} />
+          <Select label="Ornament" placeholder="Select" data={ornamentNames} searchable value={line.ornament} onChange={set('ornament')} />
         </Grid.Col>
         <Grid.Col span={{ base: 6, sm: 3, md: 1.5 }}>
           <Select label="Basis" data={[{ value: 'cash', label: 'Cash' }, { value: 'imps', label: 'IMPS' }]} value={line.basis} onChange={set('basis')} />
@@ -125,7 +126,7 @@ function ConvertModal({ estimate, onClose, onDone }) {
   const needsBank = mode !== 'cash' && !customer.bank;
 
   return (
-    <Modal opened onClose={onClose} title={`Convert ${estimate.estNo} to bill`} size="lg">
+    <FormModal onClose={onClose} title={`Convert ${estimate.estNo} to bill`}>
       <Stack>
         <Paper withBorder p="sm">
           <Group justify="space-between">
@@ -229,7 +230,7 @@ function ConvertModal({ estimate, onClose, onDone }) {
           </Button>
         </Group>
       </Stack>
-    </Modal>
+    </FormModal>
   );
 }
 
@@ -254,6 +255,8 @@ export default function Estimates() {
   const [statusFilter, setStatusFilter] = useState('open');
   const [converting, setConverting] = useState(null);
   const [lastDoc, setLastDoc] = useState(null); // { kind, id, no }
+  // Arriving from the walk-in page (customer / gold snapshot in the URL) opens the new-estimate popup straight away.
+  const [adding, setAdding] = useState(() => !!params.get('customer') || Number(params.get('gross')) > 0);
 
   const rates = rateForDay(d.rates, todayKey());
   const ratesAreToday = rates?.date === todayKey();
@@ -272,13 +275,18 @@ export default function Estimates() {
     const est = await create.run({ branchId, customerId, lines, txnModel }, user);
     if (!est) return;
     setLines([]);
+    setAdding(false);
     setLastDoc({ kind: 'estimate', id: est.id, no: est.estNo, estimate: est });
     if (params.get('customer')) setParams({}, { replace: true });
   };
 
   return (
     <>
-      <PageHeader title="Estimates" subtitle="Quote a price at today's rate. Estimates are valid only on the day of issue." />
+      <PageHeader
+        title="Estimates"
+        subtitle="Quote a price at today's rate. Estimates are valid only on the day of issue."
+        actions={<Button leftSection={<IconPlus size={16} />} onClick={() => setAdding(true)}>New estimate</Button>}
+      />
 
       <Stack gap="lg">
         {lastDoc && (
@@ -302,7 +310,112 @@ export default function Estimates() {
           </Alert>
         )}
 
-        <SectionCard title="New estimate" icon={IconCalculator}>
+        <SectionCard
+          title="Estimates"
+          icon={IconList}
+          padding={0}
+          actions={
+            <Select
+              size="xs"
+              w={140}
+              aria-label="Show"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              data={[
+                { value: 'open', label: 'Open' },
+                { value: 'converted', label: 'Converted' },
+                { value: 'cancelled', label: 'Cancelled' },
+                { value: 'all', label: 'All' },
+              ]}
+            />
+          }
+        >
+          <DataTable
+            loading={d.loading}
+            rows={list}
+            initialSort={{ key: 'date', dir: 'desc' }}
+            empty={<Empty icon={IconFileInvoice} title="No estimates" description="Estimates you create will show up here." />}
+            columns={[
+              { key: 'no', header: 'Estimate #', mobile: false, render: (e) => <Text className="mono">{e.estNo}</Text>, sort: (e) => e.estNo },
+              { key: 'date', header: 'Date', render: (e) => fmtDateTime(e.createdAt), sort: (e) => e.createdAt },
+              {
+                key: 'customer',
+                header: 'Customer',
+                mobile: 'title',
+                sort: (e) => customerById[e.customerId]?.name,
+                render: (e) => (
+                  <>
+                    <Anchor component={Link} to={`/customers/${e.customerId}`} size="sm" fw={500}>{customerById[e.customerId]?.name}</Anchor>
+                    <Text size="xs" c="dimmed">{customerById[e.customerId]?.mobile}</Text>
+                  </>
+                ),
+              },
+              { key: 'branch', header: 'Branch', hidden: !!scopeBranch, render: (e) => branchById[e.branchId]?.name },
+              { key: 'items', header: 'Items', align: 'right', render: (e) => e.items.length },
+              { key: 'total', header: 'Total', align: 'right', sort: (e) => e.total, render: (e) => <Text fw={600} size="sm" className="num">{inr(e.total)}</Text> },
+              {
+                key: 'status',
+                header: 'Status',
+                mobile: 'badge',
+                render: (e) => (
+                  <Group gap={4} wrap="nowrap">
+                    <StatusBadge status={ESTIMATE_STATUS[e.status]} />
+                    {e.status === 'open' && dayjs(e.createdAt).format('YYYY-MM-DD') !== todayKey() && <Badge color="gray" variant="outline">Expired</Badge>}
+                  </Group>
+                ),
+              },
+              {
+                key: 'actions',
+                header: '',
+                align: 'right',
+                render: (e) => (
+                  <Group gap={4} justify="flex-end" wrap="nowrap">
+                    <Tooltip label="Print estimate slip">
+                      <ActionIcon variant="default" component="a" href={`/print/estimate/${e.id}`} target="_blank" aria-label="Print">
+                        <IconPrinter size={16} />
+                      </ActionIcon>
+                    </Tooltip>
+                    {e.status === 'converted' && e.transactionId && (
+                      <Tooltip label="Print bill">
+                        <ActionIcon variant="default" component="a" href={`/print/bill/${e.transactionId}`} target="_blank" aria-label="Print bill">
+                          <IconReceipt2 size={16} />
+                        </ActionIcon>
+                      </Tooltip>
+                    )}
+                    {e.status === 'open' && dayjs(e.createdAt).format('YYYY-MM-DD') === todayKey() && can('bill.convert') && (
+                      <Button size="xs" onClick={() => setConverting(e)}>
+                        Convert
+                      </Button>
+                    )}
+                    {e.status === 'open' && (
+                      <Tooltip label="Cancel estimate">
+                        <ActionIcon
+                          variant="subtle"
+                          color="red"
+                          aria-label="Cancel estimate"
+                          onClick={() =>
+                            modals.openConfirmModal({
+                              title: `Cancel ${e.estNo}?`,
+                              children: <Text size="sm">The estimate will be marked cancelled and cannot be converted.</Text>,
+                              labels: { confirm: 'Cancel estimate', cancel: 'Keep' },
+                              confirmProps: { color: 'red' },
+                              onConfirm: () => cancel.run(e.id, user),
+                            })
+                          }
+                        >
+                          <IconX size={16} />
+                        </ActionIcon>
+                      </Tooltip>
+                    )}
+                  </Group>
+                ),
+              },
+            ]}
+          />
+        </SectionCard>
+      </Stack>
+
+      <FormModal opened={adding} onClose={() => setAdding(false)} title={<Group gap={6}><IconCalculator size={18} />New estimate</Group>} size="xl">
           <Stack>
             {picker}
             <Grid gutter="lg">
@@ -363,65 +476,43 @@ export default function Estimates() {
               </Alert>
             )}
 
-            <Table.ScrollContainer minWidth={760}>
-              <Table withTableBorder>
-                <Table.Thead>
-                  <Table.Tr>
-                    <Table.Th>#</Table.Th>
-                    <Table.Th>Ornament</Table.Th>
-                    <Table.Th>Basis</Table.Th>
-                    <Table.Th ta="right">Gross</Table.Th>
-                    <Table.Th ta="right">Net</Table.Th>
-                    <Table.Th ta="right">Purity</Table.Th>
-                    <Table.Th ta="right">Margin</Table.Th>
-                    <Table.Th ta="right">Payable</Table.Th>
-                    <Table.Th />
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody>
-                  {items.length === 0 && (
-                    <Table.Tr>
-                      <Table.Td colSpan={9}>
-                        <Text c="dimmed" ta="center" size="sm" py="md">
-                          No ornaments added yet.
-                        </Text>
-                      </Table.Td>
-                    </Table.Tr>
-                  )}
-                  {items.map((i, idx) => (
-                    <Table.Tr key={idx}>
-                      <Table.Td>{idx + 1}</Table.Td>
-                      <Table.Td>
-                        {i.ornament} <Text span c="dimmed" size="xs">× {i.pcs}</Text>
-                      </Table.Td>
-                      <Table.Td tt="uppercase">{i.basis}</Table.Td>
-                      <Table.Td ta="right" className="num">{grams(i.gross)}</Table.Td>
-                      <Table.Td ta="right" className="num">{grams(i.net)}</Table.Td>
-                      <Table.Td ta="right" className="num">{i.purity}%</Table.Td>
-                      <Table.Td ta="right" className="num">{i.marginPct}%</Table.Td>
-                      <Table.Td ta="right" fw={600} className="num">{inr(i.payable)}</Table.Td>
-                      <Table.Td ta="right">
-                        <ActionIcon variant="subtle" color="red" aria-label="Remove line" onClick={() => setLines((ls) => ls.filter((_, k) => k !== idx))}>
-                          <IconTrash size={16} />
-                        </ActionIcon>
-                      </Table.Td>
-                    </Table.Tr>
-                  ))}
-                </Table.Tbody>
-                {items.length > 0 && (
-                  <Table.Tfoot>
-                    <Table.Tr bg="var(--mantine-color-gold-light)">
-                      <Table.Td colSpan={3} fw={600}>Estimated total</Table.Td>
-                      <Table.Td ta="right" fw={600} className="num">{grams(t.gross)}</Table.Td>
-                      <Table.Td ta="right" fw={600} className="num">{grams(t.net)}</Table.Td>
-                      <Table.Td colSpan={2} />
-                      <Table.Td ta="right" fw={700} fz="md" className="num">{inr(t.payable)}</Table.Td>
-                      <Table.Td />
-                    </Table.Tr>
-                  </Table.Tfoot>
-                )}
-              </Table>
-            </Table.ScrollContainer>
+            <Stack gap={6}>
+              {items.length === 0 && (
+                <Text c="dimmed" ta="center" size="sm" py="sm">
+                  No ornaments added yet.
+                </Text>
+              )}
+              {items.map((i, idx) => (
+                <Paper key={idx} withBorder p="xs" radius="md">
+                  <Group justify="space-between" wrap="nowrap" gap="xs" align="flex-start">
+                    <Box style={{ minWidth: 0 }}>
+                      <Text size="sm" fw={600}>
+                        {idx + 1}. {i.ornament} <Text span c="dimmed" size="xs">× {i.pcs} · {i.basis.toUpperCase()}</Text>
+                      </Text>
+                      <Text size="xs" c="dimmed" className="num">
+                        Gross {grams(i.gross)} · net {grams(i.net)} · {i.purity}% · margin {i.marginPct}%
+                      </Text>
+                    </Box>
+                    <Group gap={4} wrap="nowrap">
+                      <Text fw={700} size="sm" className="num">{inr(i.payable)}</Text>
+                      <ActionIcon variant="subtle" color="red" aria-label="Remove line" onClick={() => setLines((ls) => ls.filter((_, k) => k !== idx))}>
+                        <IconTrash size={16} />
+                      </ActionIcon>
+                    </Group>
+                  </Group>
+                </Paper>
+              ))}
+              {items.length > 0 && (
+                <Paper p="sm" radius="md" bg="var(--mantine-color-gold-light)">
+                  <Group justify="space-between" wrap="nowrap">
+                    <Text size="sm" fw={600}>
+                      Estimated total · <span className="num">{grams(t.net)}</span> net
+                    </Text>
+                    <Text fw={800} fz="lg" className="num">{inr(t.payable)}</Text>
+                  </Group>
+                </Paper>
+              )}
+            </Stack>
 
             <Group justify="flex-end">
               {lines.length > 0 && (
@@ -429,113 +520,15 @@ export default function Estimates() {
                   Clear
                 </Button>
               )}
+              <Button variant="default" onClick={() => setAdding(false)}>
+                Close
+              </Button>
               <Button leftSection={<IconFileInvoice size={16} />} onClick={submit} loading={create.loading} disabled={!customerId || !lines.length || !branchId || !ratesAreToday}>
                 Create estimate
               </Button>
             </Group>
           </Stack>
-        </SectionCard>
-
-        <SectionCard
-          title="Estimates"
-          icon={IconList}
-          padding={0}
-          actions={
-            <SegmentedControl
-              size="xs"
-              value={statusFilter}
-              onChange={setStatusFilter}
-              data={[
-                { value: 'open', label: 'Open' },
-                { value: 'converted', label: 'Converted' },
-                { value: 'cancelled', label: 'Cancelled' },
-                { value: 'all', label: 'All' },
-              ]}
-            />
-          }
-        >
-          <DataTable
-            loading={d.loading}
-            rows={list}
-            initialSort={{ key: 'date', dir: 'desc' }}
-            empty={<Empty icon={IconFileInvoice} title="No estimates" description="Estimates you create will show up here." />}
-            columns={[
-              { key: 'no', header: 'Estimate #', render: (e) => <Text className="mono">{e.estNo}</Text>, sort: (e) => e.estNo },
-              { key: 'date', header: 'Date', render: (e) => fmtDateTime(e.createdAt), sort: (e) => e.createdAt },
-              {
-                key: 'customer',
-                header: 'Customer',
-                sort: (e) => customerById[e.customerId]?.name,
-                render: (e) => (
-                  <>
-                    <Anchor component={Link} to={`/customers/${e.customerId}`} size="sm" fw={500}>{customerById[e.customerId]?.name}</Anchor>
-                    <Text size="xs" c="dimmed">{customerById[e.customerId]?.mobile}</Text>
-                  </>
-                ),
-              },
-              { key: 'branch', header: 'Branch', hidden: !!scopeBranch, render: (e) => branchById[e.branchId]?.name },
-              { key: 'items', header: 'Items', align: 'right', render: (e) => e.items.length },
-              { key: 'total', header: 'Total', align: 'right', sort: (e) => e.total, render: (e) => <Text fw={600} size="sm" className="num">{inr(e.total)}</Text> },
-              {
-                key: 'status',
-                header: 'Status',
-                render: (e) => (
-                  <Group gap={4} wrap="nowrap">
-                    <StatusBadge status={ESTIMATE_STATUS[e.status]} />
-                    {e.status === 'open' && dayjs(e.createdAt).format('YYYY-MM-DD') !== todayKey() && <Badge color="gray" variant="outline">Expired</Badge>}
-                  </Group>
-                ),
-              },
-              {
-                key: 'actions',
-                header: '',
-                align: 'right',
-                render: (e) => (
-                  <Group gap={4} justify="flex-end" wrap="nowrap">
-                    <Tooltip label="Print estimate slip">
-                      <ActionIcon variant="default" component="a" href={`/print/estimate/${e.id}`} target="_blank" aria-label="Print">
-                        <IconPrinter size={16} />
-                      </ActionIcon>
-                    </Tooltip>
-                    {e.status === 'converted' && e.transactionId && (
-                      <Tooltip label="Print bill">
-                        <ActionIcon variant="default" component="a" href={`/print/bill/${e.transactionId}`} target="_blank" aria-label="Print bill">
-                          <IconReceipt2 size={16} />
-                        </ActionIcon>
-                      </Tooltip>
-                    )}
-                    {e.status === 'open' && dayjs(e.createdAt).format('YYYY-MM-DD') === todayKey() && can('bill.convert') && (
-                      <Button size="xs" onClick={() => setConverting(e)}>
-                        Convert
-                      </Button>
-                    )}
-                    {e.status === 'open' && (
-                      <Tooltip label="Cancel estimate">
-                        <ActionIcon
-                          variant="subtle"
-                          color="red"
-                          aria-label="Cancel estimate"
-                          onClick={() =>
-                            modals.openConfirmModal({
-                              title: `Cancel ${e.estNo}?`,
-                              children: <Text size="sm">The estimate will be marked cancelled and cannot be converted.</Text>,
-                              labels: { confirm: 'Cancel estimate', cancel: 'Keep' },
-                              confirmProps: { color: 'red' },
-                              onConfirm: () => cancel.run(e.id, user),
-                            })
-                          }
-                        >
-                          <IconX size={16} />
-                        </ActionIcon>
-                      </Tooltip>
-                    )}
-                  </Group>
-                ),
-              },
-            ]}
-          />
-        </SectionCard>
-      </Stack>
+      </FormModal>
 
       {converting && (
         <ConvertModal

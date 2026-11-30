@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import dayjs from 'dayjs';
-import { Alert, Anchor, Button, Grid, Group, Menu, Modal, NumberInput, SegmentedControl, SimpleGrid, Stack, Text, TextInput, Textarea, ActionIcon } from '@mantine/core';
+import { Alert, Anchor, Button, Group, Menu, Modal, NumberInput, Select, SimpleGrid, Stack, Text, TextInput, Textarea, ActionIcon } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import { IconCheck, IconCoins, IconDots, IconHourglass, IconInfoCircle, IconLifebuoy, IconPlus, IconRefresh, IconSend, IconX } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
@@ -12,7 +12,7 @@ import { fmtDateTime, inr, round2, todayKey } from '../lib/format';
 import { DEFAULT_RENEWAL_INTEREST, RENEWAL_STATUS } from '../config';
 import { CustomerSelect, useWorkingBranch } from '../components/pickers';
 import { DataTable } from '../components/DataTable';
-import { Empty, PageHeader, SectionCard, StatCard, StatusBadge } from '../components/ui';
+import { Empty, FormModal, PageHeader, SectionCard, StatCard, StatusBadge } from '../components/ui';
 
 const EMPTY = { customerId: null, payoff: '', interestPct: DEFAULT_RENEWAL_INTEREST, institution: '', goldDetails: '' };
 
@@ -26,6 +26,7 @@ export default function Renewals() {
   const toRecovery = useAction(moveRenewalToRecovery, { success: 'Moved to recovery' });
 
   const [form, setForm] = useState(EMPTY);
+  const [adding, setAdding] = useState(false);
   const [filter, setFilter] = useState('active');
   const [rejecting, setRejecting] = useState(null);
   const [reason, setReason] = useState('');
@@ -38,7 +39,10 @@ export default function Renewals() {
 
   const submit = async () => {
     const r = await create.run({ branchId, ...form, payoff: Number(form.payoff), interestPct: Number(form.interestPct) }, user);
-    if (r) setForm(EMPTY);
+    if (r) {
+      setForm(EMPTY);
+      setAdding(false);
+    }
   };
 
   const approve = (r) => {
@@ -62,7 +66,11 @@ export default function Renewals() {
 
   return (
     <>
-      <PageHeader title="Renewals" subtitle="Gold-loan payoff and same-day re-pledge." />
+      <PageHeader
+        title="Renewals"
+        subtitle="Gold-loan payoff and same-day re-pledge."
+        actions={<Button leftSection={<IconPlus size={16} />} onClick={() => setAdding(true)}>New renewal</Button>}
+      />
 
       <Stack gap="lg">
         <Alert color="blue" variant="light" icon={<IconInfoCircle size={18} />}>
@@ -82,52 +90,17 @@ export default function Renewals() {
           />
         </SimpleGrid>
 
-        <SectionCard title="New renewal" icon={IconPlus}>
-          <Stack>
-            {picker}
-            <Grid gutter="md">
-              <Grid.Col span={{ base: 12, md: 6 }}>
-                <CustomerSelect
-                  customers={d.customers}
-                  value={form.customerId}
-                  onChange={(v) => setForm({ ...form, customerId: v })}
-                  withAsterisk
-                  description={<>New customer? <Anchor component={Link} to="/walk-in" size="xs">Add via walk-in</Anchor> first.</>}
-                />
-              </Grid.Col>
-              <Grid.Col span={{ base: 12, sm: 6, md: 2 }}>
-                <NumberInput label="Loan payoff" withAsterisk prefix="₹ " min={0} decimalScale={2} value={form.payoff} onChange={(v) => setForm({ ...form, payoff: v })} />
-              </Grid.Col>
-              <Grid.Col span={{ base: 6, md: 2 }}>
-                <NumberInput label="Interest %" min={0} max={10} decimalScale={2} value={form.interestPct} onChange={(v) => setForm({ ...form, interestPct: v })} />
-              </Grid.Col>
-              <Grid.Col span={{ base: 6, md: 2 }}>
-                <TextInput label="Interest" value={inr(interest)} readOnly variant="filled" />
-              </Grid.Col>
-              <Grid.Col span={{ base: 12, md: 6 }}>
-                <TextInput label="Institution / loan source" withAsterisk placeholder="e.g. Muthoot Finance, loan a/c 12345" value={form.institution} onChange={(e) => setForm({ ...form, institution: e.currentTarget.value })} />
-              </Grid.Col>
-              <Grid.Col span={{ base: 12, md: 6 }}>
-                <TextInput label="Gold details" placeholder="e.g. 2 bangles, 1 chain ~45 g" value={form.goldDetails} onChange={(e) => setForm({ ...form, goldDetails: e.currentTarget.value })} />
-              </Grid.Col>
-            </Grid>
-            <Group justify="flex-end">
-              <Button leftSection={<IconSend size={16} />} onClick={submit} loading={create.loading} disabled={!branchId || !form.customerId || !(Number(form.payoff) > 0) || !form.institution.trim()}>
-                Submit for approval
-              </Button>
-            </Group>
-          </Stack>
-        </SectionCard>
-
         <SectionCard
           title="Renewals"
           icon={IconRefresh}
           padding={0}
           actions={
-            <SegmentedControl
+            <Select
               size="xs"
+              w={140}
               value={filter}
               onChange={setFilter}
+              aria-label="Show"
               data={[
                 { value: 'active', label: 'Active' },
                 { value: 'closed', label: 'Closed' },
@@ -145,11 +118,12 @@ export default function Renewals() {
             initialSort={{ key: 'date', dir: 'desc' }}
             empty={<Empty icon={IconRefresh} title="No renewals" />}
             columns={[
-              { key: 'no', header: 'RN #', render: (r) => <Text className="mono">{r.rnNo}</Text> },
+              { key: 'no', header: 'RN #', mobile: false, render: (r) => <Text className="mono">{r.rnNo}</Text> },
               { key: 'date', header: 'Date', sort: (r) => r.createdAt, render: (r) => fmtDateTime(r.createdAt) },
               {
                 key: 'customer',
                 header: 'Customer',
+                mobile: 'title',
                 render: (r) => (
                   <>
                     <Anchor component={Link} to={`/customers/${r.customerId}`} size="sm" fw={500}>{customerById[r.customerId]?.name}</Anchor>
@@ -160,7 +134,7 @@ export default function Renewals() {
               { key: 'branch', header: 'Branch', hidden: !!scopeBranch, render: (r) => branchById[r.branchId]?.name },
               { key: 'payoff', header: 'Payoff', align: 'right', sort: (r) => r.payoff, render: (r) => <span className="num">{inr(r.payoff)}</span> },
               { key: 'interest', header: 'Interest', align: 'right', render: (r) => <span className="num">{inr(r.interest)} <Text span size="xs" c="dimmed">({r.interestPct}%)</Text></span> },
-              { key: 'status', header: 'Status', render: (r) => <><StatusBadge status={RENEWAL_STATUS[r.status]} />{r.decisionNote && <Text size="xs" c="dimmed" mt={2}>{r.decisionNote}</Text>}</> },
+              { key: 'status', header: 'Status', mobile: 'badge', render: (r) => <><StatusBadge status={RENEWAL_STATUS[r.status]} />{r.decisionNote && <Text size="xs" c="dimmed" mt={2}>{r.decisionNote}</Text>}</> },
               {
                 key: 'actions',
                 header: '',
@@ -220,6 +194,32 @@ export default function Renewals() {
           />
         </SectionCard>
       </Stack>
+
+      <FormModal opened={adding} onClose={() => setAdding(false)} title="New renewal">
+        <Stack>
+          {picker}
+          <CustomerSelect
+            customers={d.customers}
+            value={form.customerId}
+            onChange={(v) => setForm({ ...form, customerId: v })}
+            withAsterisk
+            description={<>New customer? <Anchor component={Link} to="/walk-in" size="xs">Add via walk-in</Anchor> first.</>}
+          />
+          <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+            <NumberInput label="Loan payoff" withAsterisk prefix="₹ " min={0} decimalScale={2} value={form.payoff} onChange={(v) => setForm({ ...form, payoff: v })} />
+            <NumberInput label="Interest %" min={0} max={10} decimalScale={2} value={form.interestPct} onChange={(v) => setForm({ ...form, interestPct: v })} />
+            <TextInput label="Interest" value={inr(interest)} readOnly variant="filled" />
+          </SimpleGrid>
+          <TextInput label="Institution / loan source" withAsterisk placeholder="e.g. Muthoot Finance, loan a/c 12345" value={form.institution} onChange={(e) => setForm({ ...form, institution: e.currentTarget.value })} />
+          <TextInput label="Gold details" placeholder="e.g. 2 bangles, 1 chain ~45 g" value={form.goldDetails} onChange={(e) => setForm({ ...form, goldDetails: e.currentTarget.value })} />
+          <Group justify="flex-end" grow={false}>
+            <Button variant="default" onClick={() => setAdding(false)}>Cancel</Button>
+            <Button leftSection={<IconSend size={16} />} onClick={submit} loading={create.loading} disabled={!branchId || !form.customerId || !(Number(form.payoff) > 0) || !form.institution.trim()}>
+              Submit for approval
+            </Button>
+          </Group>
+        </Stack>
+      </FormModal>
 
       <Modal opened={!!rejecting} onClose={() => setRejecting(null)} title={`Reject ${rejecting?.rnNo ?? ''}`}>
         <Stack>

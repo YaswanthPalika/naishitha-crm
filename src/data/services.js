@@ -3,7 +3,7 @@
 // messages that are safe to show to the user.
 
 import dayjs from 'dayjs';
-import { all, find, insert, update, sleep } from './api';
+import { all, find, insert, update, remove, sleep } from './api';
 import { resetDatabase } from './db';
 import { rateForDay, registerSummary, kycComplete } from './selectors';
 import { computeLine, totals } from '../lib/calc';
@@ -42,6 +42,28 @@ function nextNumber(collection, field, prefix) {
     .filter(Number.isFinite)
     .reduce((m, n) => Math.max(m, n), 0);
   return `${prefix}${String(max + 1).padStart(4, '0')}`;
+}
+
+/** Writes one line to the audit log. Never throws: logging must not block the action itself. */
+function audit(user, action, entity, refId, description, extra = {}) {
+  try {
+    insert('audit', {
+      at: nowIso(),
+      userId: user?.id ?? null,
+      userName: user?.name ?? 'System',
+      action,
+      entity,
+      refId: refId ?? null,
+      description,
+      ...extra,
+    });
+  } catch {
+    /* ignore */
+  }
+}
+
+function requireNotBlacklisted(customer) {
+  if (customer?.blacklisted) fail(`${customer.name} is blacklisted${customer.blacklistReason ? ` (${customer.blacklistReason})` : ''}. Contact head office.`);
 }
 
 function nextCustomerCode() {
@@ -104,6 +126,8 @@ export async function login(username, password) {
     const branch = find('branches', user.branchId);
     if (!branch?.active) fail('Your branch is currently inactive. Contact head office.');
   }
+  update('users', user.id, { lastLoginAt: nowIso() });
+  audit(user, 'login', 'users', user.id, `Signed in as ${user.username}`);
   return user;
 }
 
@@ -124,6 +148,7 @@ function validateBranch(data, id) {
   if (!data.name.trim()) fail('Branch name is required.');
   if (all('branches').some((b) => b.code === code && b.id !== id)) fail(`Branch code ${code} is already used.`);
   if (all('branches').some((b) => b.name.toLowerCase() === data.name.trim().toLowerCase() && b.id !== id)) fail('A branch with this name already exists.');
+  if (data.gstin && !isGstin(String(data.gstin).trim().toUpperCase())) fail('Branch GSTIN is not valid.');
   return { ...data, code, name: data.name.trim() };
 }
 
@@ -141,10 +166,13 @@ export async function createBranch(data, user) {
     name: clean.name,
     address: clean.address.trim(),
     city: clean.city.trim(),
+    state: (clean.state ?? '').trim(),
+    gstin: (clean.gstin ?? '').trim().toUpperCase(),
     phone: clean.phone.trim(),
     active: true,
     createdAt: nowIso(),
   });
+  audit(user, 'branch_created', 'branches', branch.id, `Branch ${branch.name} (${branch.code}) created`);
   if (data.manager?.username) {
     await createUser({ ...data.manager, role: 'manager', branchId: branch.id }, user);
   }
@@ -155,11 +183,14 @@ export async function updateBranch(id, data, user) {
   requireRole(user, 'admin');
   await sleep();
   const clean = validateBranch(data, id);
+  audit(user, 'branch_updated', 'branches', id, `Branch ${clean.name} (${clean.code}) updated`);
   return update('branches', id, {
     code: clean.code,
     name: clean.name,
     address: clean.address.trim(),
     city: clean.city.trim(),
+    state: (clean.state ?? '').trim(),
+    gstin: (clean.gstin ?? '').trim().toUpperCase(),
     phone: clean.phone.trim(),
   });
 }
@@ -167,17 +198,32 @@ export async function updateBranch(id, data, user) {
 export async function setBranchActive(id, active, user) {
   requireRole(user, 'admin');
   await sleep();
-  return update('branches', id, { active });
+  const b = update('branches', id, { active });
+  audit(user, 'branch_status', 'branches', id, `Branch ${b.name} ${active ? 'activated' : 'deactivated'}`);
+  return b;
 }
 
 // ----------------------------------------------------------------- users
+
+/** The form's role 'gst_admin' is stored as role 'admin' with gstOnly. */
+function roleInput(data) {
+  const gstOnly = data.role === 'gst_admin';
+  return { role: gstOnly ? 'admin' : data.role, gstOnly };
+}
+
+/** A GST admin can't create, edit or become a super admin. */
+function guardSuperAdmin(user, next, target = null) {
+  if (!user.gstOnly) return;
+  const isSuper = (u) => u.role === 'admin' && !u.gstOnly;
+  if (isSuper(next) || (target && isSuper(target))) fail('Only the super admin can create or change super admin accounts.');
+}
 
 function validateUser(data, id) {
   const username = data.username.trim().toLowerCase();
   if (!/^[a-z0-9._-]{3,30}$/.test(username)) fail('Username must be 3–30 characters: letters, digits, dot, dash or underscore.');
   if (all('users').some((u) => u.username === username && u.id !== id)) fail(`Username "${username}" is already taken.`);
   if (!data.name.trim()) fail('Name is required.');
-  if (data.role !== 'admin' && !data.branchId) fail('Branch is required for branch users.');
+  if (roleInput(data).role !== 'admin' && !data.branchId) fail('Branch is required for branch users.');
   if (data.phone && !isMobile(data.phone)) fail('Enter a valid 10-digit phone number.');
   return username;
 }
@@ -187,12 +233,16 @@ export async function createUser(data, user) {
   await sleep();
   const username = validateUser(data);
   if (!data.password || data.password.length < 6) fail('Password must be at least 6 characters.');
+  const r = roleInput(data);
+  guardSuperAdmin(user, r);
+  audit(user, 'user_created', 'users', null, `User ${username} created (${data.role})`);
   return insert('users', {
     name: data.name.trim(),
     username,
     password: data.password,
-    role: data.role,
-    branchId: data.role === 'admin' ? null : data.branchId,
+    role: r.role,
+    gstOnly: r.gstOnly,
+    branchId: r.role === 'admin' ? null : data.branchId,
     phone: data.phone ?? '',
     active: true,
     createdAt: nowIso(),
@@ -203,38 +253,67 @@ export async function updateUser(id, data, user) {
   requireRole(user, 'admin');
   await sleep();
   const username = validateUser(data, id);
-  if (id === user.id && data.role !== 'admin') fail('You cannot remove your own admin access.');
+  const r = roleInput(data);
+  const target = find('users', id);
+  if (id === user.id && (r.role !== user.role || r.gstOnly !== !!user.gstOnly)) fail('You cannot change your own role.');
+  guardSuperAdmin(user, r, target);
   const patch = {
     name: data.name.trim(),
     username,
-    role: data.role,
-    branchId: data.role === 'admin' ? null : data.branchId,
+    role: r.role,
+    gstOnly: r.gstOnly,
+    branchId: r.role === 'admin' ? null : data.branchId,
     phone: data.phone ?? '',
   };
   if (data.password) {
     if (data.password.length < 6) fail('Password must be at least 6 characters.');
     patch.password = data.password;
   }
+  audit(user, 'user_updated', 'users', id, `User ${username} updated${data.password ? ' (password changed)' : ''}`);
   return update('users', id, patch);
 }
 
 export async function setUserActive(id, active, user) {
   requireRole(user, 'admin');
   if (id === user.id) fail('You cannot deactivate your own account.');
+  guardSuperAdmin(user, {}, find('users', id));
   await sleep();
-  return update('users', id, { active });
+  const u = update('users', id, { active });
+  audit(user, 'user_status', 'users', id, `User ${u.username} ${active ? 'activated' : 'deactivated'}`);
+  return u;
 }
 
 // ----------------------------------------------------------------- rates
 
-export async function setTodaysRates({ cash, imps, silver }, user) {
+/** A day's rate is locked once any bill, estimate or sale has been made that day. */
+export function rateLocked(date) {
+  const same = (iso) => iso && dayjs(iso).format('YYYY-MM-DD') === date;
+  return all('transactions').some((t) => same(t.createdAt)) || all('estimates').some((e) => same(e.createdAt)) || all('sales').some((x) => same(x.createdAt));
+}
+
+export async function setTodaysRates({ cash, imps, silver, reason = '' }, user) {
+  return setRateForDate({ date: todayKey(), cash, imps, silver, reason }, user);
+}
+
+/** Sets (or corrects) the rate for any past day or today. Changing an existing rate needs a reason. */
+export async function setRateForDate({ date, cash, imps, silver, reason = '' }, user) {
   requireRole(user, 'admin');
   await sleep();
+  if (!date || !dayjs(date).isValid()) fail('Pick a date.');
+  if (date > todayKey()) fail('The rate cannot be set for a future date.');
+  cash = Number(cash);
+  imps = Number(imps) || cash;
+  silver = Number(silver);
   if (!(cash > 0) || !(imps > 0) || !(silver > 0)) fail('All rates must be greater than zero.');
-  const date = todayKey();
   const existing = all('rates').find((r) => r.date === date);
-  const data = { cash: round2(cash), imps: round2(imps), silver: round2(silver), setBy: user.id, createdAt: nowIso() };
-  return existing ? update('rates', existing.id, data) : insert('rates', { date, ...data });
+  const changed = existing && (existing.cash !== round2(cash) || existing.imps !== round2(imps) || existing.silver !== round2(silver));
+  if (changed && (date !== todayKey() || rateLocked(date)) && !String(reason).trim()) fail('Give a reason for changing this rate.', 'reason');
+  const data = { cash: round2(cash), imps: round2(imps), silver: round2(silver), setBy: user.id, createdAt: nowIso(), reason: String(reason).trim() };
+  const row = existing ? update('rates', existing.id, data) : insert('rates', { date, ...data });
+  audit(user, existing ? 'rate_changed' : 'rate_set', 'rates', row.id,
+    existing ? `24K rate for ${date} changed ${inr(existing.cash)} → ${inr(data.cash)}${data.reason ? ` · ${data.reason}` : ''}` : `24K rate for ${date} set to ${inr(data.cash)}`,
+    existing ? { oldValue: String(existing.cash), newValue: String(data.cash) } : { newValue: String(data.cash) });
+  return row;
 }
 
 // ------------------------------------------------------------- customers
@@ -304,7 +383,30 @@ export async function updateCustomer(id, data, user) {
 export async function setCustomerStatus(id, status, user) {
   requireRole(user, 'admin', 'manager');
   await sleep();
-  return update('customers', id, { status });
+  const c = update('customers', id, { status });
+  audit(user, 'customer_status', 'customers', id, `${c.name} marked ${status}`);
+  return c;
+}
+
+export async function blacklistCustomer(id, reason, user) {
+  requireRole(user, 'admin');
+  await sleep();
+  const c = find('customers', id);
+  if (!c) fail('Customer not found.');
+  if (!String(reason ?? '').trim()) fail('Give a reason for blacklisting.', 'reason');
+  const row = update('customers', id, { blacklisted: true, blacklistReason: reason.trim(), blacklistedAt: nowIso(), blacklistedBy: user.id });
+  audit(user, 'blacklist', 'customers', id, `${c.name} (${c.mobile}) blacklisted · ${reason.trim()}`);
+  return row;
+}
+
+export async function removeFromBlacklist(id, user) {
+  requireRole(user, 'admin');
+  await sleep();
+  const c = find('customers', id);
+  if (!c) fail('Customer not found.');
+  const row = update('customers', id, { blacklisted: false, blacklistReason: '', blacklistedAt: null, blacklistedBy: null });
+  audit(user, 'unblacklist', 'customers', id, `${c.name} (${c.mobile}) removed from blacklist`);
+  return row;
 }
 
 /**
@@ -327,6 +429,7 @@ export async function saveWalkIn(
   if (customerId) {
     const existing = find('customers', customerId);
     if (!existing) fail('Customer not found.');
+    if (intent === 'sale') requireNotBlacklisted(existing);
     if (existing.status === 'inactive') fail('This customer is marked inactive. A manager must reactivate them first.');
     if (all('customers').some((c) => c.id !== customerId && c.mobile === clean.mobile)) fail('Another customer already uses this mobile number.');
     customer = update('customers', customerId, { ...clean, lastVisitAt: nowIso() });
@@ -405,6 +508,7 @@ export async function createEstimate({ branchId, customerId, lines, txnModel = n
   const customer = find('customers', customerId);
   if (!customer) fail('Select a customer.');
   if (customer.status === 'inactive') fail('This customer is inactive.');
+  requireNotBlacklisted(customer);
   if (!lines?.length) fail('Add at least one ornament.');
   const rates = todaysRates();
   const items = lines.map((l) => {
@@ -506,6 +610,7 @@ export async function cancelTransaction(id, reason, user) {
     requireOpenRegister(txn.branchId);
     addCashEntry({ branchId: txn.branchId, kind: 'in', category: 'payout_reversal', amount: txn.cashAmount, note: 'Bill cancelled — cash returned', ref: txn.billNo }, user);
   }
+  audit(user, 'bill_cancelled', 'transactions', id, `Bill ${txn.billNo} cancelled · ${reason.trim()}`, { oldValue: 'paid', newValue: 'cancelled' });
   return update('transactions', id, { status: 'cancelled', cancelReason: reason.trim() });
 }
 
@@ -822,22 +927,18 @@ function cleanSaleInput(data) {
           institution: (data.pledge.institution ?? '').trim(),
           principal: round2(Number(data.pledge.principal) || 0),
           interest: round2(Number(data.pledge.interest) || 0),
-          charges: round2(Number(data.pledge.charges) || 0),
           gross: Number(data.pledge.gross) || 0,
           karat: data.pledge.karat ?? null,
           purity: Number(data.pledge.purity) || 0,
-          otherLoan: round2(Number(data.pledge.otherLoan) || 0),
-          cashWithExec: round2(Number(data.pledge.cashWithExec) || 0),
         }
       : null,
   };
 }
 
-/** For pledges the payout mode follows the cash / account split. */
+/** For pledges the release is paid either fully in cash or fully by transfer to an account. */
 function pledgePayout(clean, payable) {
-  const cash = Math.min(clean.pledge?.cashWithExec ?? 0, payable);
-  const mode = cash <= 0 ? 'account' : cash >= payable ? 'cash' : 'cash_account';
-  return { payoutMode: mode, cashPart: mode === 'cash_account' ? cash : null };
+  const mode = clean.payoutMode === 'cash' ? 'cash' : 'account';
+  return { payoutMode: mode, cashPart: null, pledge: { ...clean.pledge, cashWithExec: mode === 'cash' ? payable : 0 } };
 }
 
 export async function createSale({ branchId, customerId, visitId, txnModel, gross, pcs, photos, payoutMode }, user) {
@@ -845,6 +946,7 @@ export async function createSale({ branchId, customerId, visitId, txnModel, gros
   await sleep();
   const customer = find('customers', customerId);
   if (!customer) fail('Customer not found.');
+  requireNotBlacklisted(customer);
   const rate = todaysRates().cash;
   const branch = find('branches', branchId);
   const first = blankRow(rate, { gross: Number(gross) > 0 ? Number(gross) : '', pcs: Number(pcs) > 0 ? Number(pcs) : 1 });
@@ -884,6 +986,32 @@ function loadEditableSale(id, user) {
   return sale;
 }
 
+/** Switching gold in hand ↔ gold in pledge on a draft: starts the sale details over for the new model. */
+export async function changeSaleModel(id, txnModel, user) {
+  const sale = loadEditableSale(id, user);
+  await sleep();
+  if (sale.txnModel === txnModel) return sale;
+  const fresh = {
+    txnModel,
+    items: [blankRow(sale.rate24)],
+    photos: [],
+    payoutMode: 'cash',
+    cashPart: null,
+    marginAmount: 0,
+    gstWithheld: false,
+    override: null,
+    pledge: txnModel === 'pledge_release' ? blankPledge() : null,
+  };
+  return update('sales', id, { ...fresh, totals: saleSummary({ ...fresh, rate24: sale.rate24 }), updatedAt: nowIso() });
+}
+
+/** Deletes a sale that was never sent for approval (used when a walk-in is started again). */
+export async function discardSale(id, user) {
+  loadEditableSale(id, user);
+  await sleep();
+  remove('sales', id);
+}
+
 export async function saveSale(id, data, user) {
   loadEditableSale(id, user);
   await sleep();
@@ -912,7 +1040,6 @@ export async function submitSale(id, data, user) {
   });
   const sum = saleSummary({ ...clean, txnModel: sale.txnModel, rate24: sale.rate24 });
   if (isPledge) {
-    if (clean.pledge.cashWithExec < 0 || clean.pledge.cashWithExec > sum.payable) fail('Cash with executive cannot be more than the release payout.', 'pledge.cashWithExec');
     Object.assign(clean, pledgePayout(clean, sum.payable));
   }
   if (!(sum.offer > 0)) fail(isPledge ? 'The release amount must be more than zero.' : 'The final offer must be more than zero.', isPledge ? 'pledge.principal' : 'items.0');
@@ -936,6 +1063,7 @@ export async function submitSale(id, data, user) {
     if (d.required && !clean.docs[d.key]?.length) fail(`Upload the ${d.label.toLowerCase()}.`, `docs.${d.key}`);
   }
 
+  audit(user, 'sale_submitted', 'sales', id, `Sale ${sale.ref} sent for approval · ${inr(sum.offer)}`, { oldValue: sale.status, newValue: 'pending' });
   return update('sales', id, {
     ...clean,
     totals: sum,
@@ -957,12 +1085,14 @@ export async function decideSale(id, { approve, amount, note }, user) {
   if (sale.status !== 'pending') fail('This sale is not waiting for approval.');
   if (!approve) {
     if (!note?.trim()) fail('Give a reason so the branch knows what to fix.');
+    audit(user, 'sale_rejected', 'sales', id, `Sale ${sale.ref} rejected · ${note.trim()}`, { oldValue: 'pending', newValue: 'rejected' });
     return update('sales', id, { status: 'rejected', decisionNote: note.trim(), decidedAt: nowIso(), decidedBy: user.id });
   }
   const approved = round2(Number(amount) || 0);
   if (!(approved > 0)) fail('Approved amount must be more than zero.');
   const totalsAfter = saleSummary({ ...sale, approvedAmount: approved });
   if (sale.payoutMode === 'cash_account' && !(sale.cashPart < totalsAfter.payable)) fail('The approved amount is lower than the cash part. Reject and ask the branch to adjust it.');
+  audit(user, 'sale_approved', 'sales', id, `Sale ${sale.ref} approved for ${inr(approved)}`, { oldValue: 'pending', newValue: 'approved' });
   return update('sales', id, {
     status: 'approved',
     pledgeStage: sale.txnModel === 'pledge_release' ? 'approved' : null,
@@ -1030,6 +1160,7 @@ export async function billSale(id, user, payment = null) {
   }
   update('customers', customer.id, { lastVisitAt: nowIso() });
   touchLeadByMobile(sale.branchId, customer.mobile, 'converted', customer.id);
+  audit(user, 'bill_generated', 'transactions', txn.id, `Bill ${txn.billNo} generated for ${customer.name} · ${inr(txn.amount)}`, { newValue: 'paid' });
   return update('sales', id, { status: 'billed', transactionId: txn.id, billedAt: nowIso() });
 }
 
@@ -1065,4 +1196,87 @@ export async function approveAndRecordPayment(id, { amount, note, reference, pay
   if (sale.status === 'pending') await decideSale(id, { approve: true, amount, note }, user);
   else if (sale.status !== 'approved') fail('This sale is not waiting for approval or payment.');
   return billSale(id, user, { reference: String(reference ?? '').trim(), note: String(paymentNote ?? '').trim() });
+}
+
+// -------------------------------------------------------------- inventory
+// Gold stock per branch = gold bought on paid bills − gold dispatched to the refinery.
+
+export async function recordDispatch({ branchId, grams, refinery, reference, note }, user) {
+  requireRole(user, 'admin');
+  await sleep();
+  const branch = find('branches', branchId);
+  if (!branch) fail('Select a branch.', 'branchId');
+  const g = Math.round((Number(grams) || 0) * 1000) / 1000;
+  if (!(g > 0)) fail('Enter the weight sent, in grams.', 'grams');
+  const bought = all('transactions').filter((t) => t.branchId === branchId && t.status === 'paid').reduce((x, t) => x + (t.netWeight || 0), 0);
+  const sent = all('dispatches').filter((d) => d.branchId === branchId).reduce((x, d) => x + d.grams, 0);
+  if (g > bought - sent + 0.0005) fail(`Only ${(bought - sent).toFixed(3)} g is in stock at ${branch.name}.`, 'grams');
+  if (!String(refinery ?? '').trim()) fail('Enter the refinery / buyer name.', 'refinery');
+  const row = insert('dispatches', {
+    branchId,
+    grams: g,
+    refinery: refinery.trim(),
+    reference: (reference ?? '').trim(),
+    note: (note ?? '').trim(),
+    createdAt: nowIso(),
+    createdBy: user.id,
+  });
+  audit(user, 'gold_dispatched', 'dispatches', row.id, `${g.toFixed(3)} g sent from ${branch.name} to ${row.refinery}`);
+  return row;
+}
+
+// ------------------------------------------------------------ bills (accounts)
+
+/** Accounts marks a paid bill as checked and closed (reconciled). */
+export async function closeBill(id, user) {
+  requireRole(user, 'admin');
+  await sleep();
+  const txn = find('transactions', id);
+  if (!txn) fail('Bill not found.');
+  if (txn.status !== 'paid') fail('Only paid bills can be closed.');
+  if (txn.closedAt) fail('This bill is already closed.');
+  audit(user, 'bill_closed', 'transactions', id, `Bill ${txn.billNo} closed by accounts`);
+  return update('transactions', id, { closedAt: nowIso(), closedBy: user.id });
+}
+
+// --------------------------------------------------------- ornament master
+
+export async function saveOrnament(id, data, user) {
+  requireRole(user, 'admin');
+  await sleep();
+  const name = String(data.name ?? '').trim();
+  if (!name) fail('Enter the ornament name.', 'name');
+  const rows = all('ornaments');
+  if (rows.some((o) => o.name.toLowerCase() === name.toLowerCase() && o.id !== id)) fail(`"${name}" already exists.`, 'name');
+  const code = String(data.code ?? '').trim() || String(rows.reduce((m, o) => Math.max(m, parseInt(o.code, 10) || 1000), 1000) + 1);
+  if (rows.some((o) => o.code === code && o.id !== id)) fail(`Code ${code} is already used.`, 'code');
+  const clean = { name, code, metal: data.metal || 'Gold', sort: Number(data.sort) || rows.length + 1, active: data.active !== false };
+  audit(user, id ? 'ornament_updated' : 'ornament_added', 'ornaments', id, `Ornament ${name} (${code}) ${id ? 'updated' : 'added'}`);
+  return id ? update('ornaments', id, clean) : insert('ornaments', clean);
+}
+
+// --------------------------------------------------------- company settings
+
+export async function saveCompanySettings(data, user) {
+  requireRole(user, 'admin');
+  await sleep();
+  if (!String(data.name ?? '').trim()) fail('Company name is required.', 'name');
+  if (data.gstin && !isGstin(String(data.gstin).trim().toUpperCase())) fail('GSTIN is not valid.', 'gstin');
+  if (data.phone && !/^\d{10,12}$/.test(String(data.phone).trim())) fail('Enter a valid phone number.', 'phone');
+  const clean = {
+    name: data.name.trim(),
+    tagline: (data.tagline ?? '').trim(),
+    gstin: (data.gstin ?? '').trim().toUpperCase(),
+    stateCode: (data.stateCode ?? '').trim(),
+    stateName: (data.stateName ?? '').trim(),
+    address: (data.address ?? '').trim(),
+    phone: (data.phone ?? '').trim(),
+    email: (data.email ?? '').trim(),
+    website: (data.website ?? '').trim(),
+    hsn: (data.hsn ?? '').trim(),
+  };
+  const existing = find('settings', 'company');
+  audit(user, 'settings_updated', 'settings', 'company', 'Company details updated');
+  if (existing) return update('settings', 'company', clean);
+  return insert('settings', { ...clean, id: 'company' });
 }

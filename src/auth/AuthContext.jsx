@@ -7,6 +7,9 @@ import { can as canDo } from './permissions';
 
 const SESSION_KEY = 'ngcrm:session';
 const SCOPE_KEY = 'ngcrm:scope';
+// Set when someone signs out on purpose, so the next person starts on their own dashboard
+// instead of the page the previous user was on.
+export const SIGNED_OUT_KEY = 'ngcrm:signed-out';
 
 const AuthContext = createContext(null);
 
@@ -38,6 +41,7 @@ export function AuthProvider({ children }) {
   const logout = useCallback(() => {
     try {
       localStorage.removeItem(SESSION_KEY);
+      sessionStorage.setItem(SIGNED_OUT_KEY, '1');
     } catch {
       /* ignore */
     }
@@ -53,6 +57,7 @@ export function AuthProvider({ children }) {
     const u = await services.login(username, password);
     try {
       localStorage.setItem(SESSION_KEY, u.id);
+      sessionStorage.removeItem(SIGNED_OUT_KEY);
     } catch {
       /* ignore */
     }
@@ -78,6 +83,8 @@ export function AuthProvider({ children }) {
     return {
       user,
       isAdmin,
+      // GST admin: all admin powers, but only GST bills are listed (for showing to the tax department).
+      gstOnly: isAdmin && !!user?.gstOnly,
       branchId,
       branch: branches.find((b) => b.id === branchId) ?? null,
       setScope,

@@ -80,7 +80,8 @@ function VideoInput({ value = [], onChange, disabled }) {
 const fromSale = (s) => ({
   items: s.items?.length ? s.items.map((r) => ({ ...r, key: r.key ?? Math.random().toString(36).slice(2, 10) })) : [blankRow(s.rate24)],
   photos: s.photos ?? [],
-  payoutMode: s.payoutMode ?? 'cash',
+  // A pledge release goes either fully in cash or fully to an account.
+  payoutMode: s.txnModel === 'pledge_release' ? (s.payoutMode === 'cash' ? 'cash' : 'account') : s.payoutMode ?? 'cash',
   cashPart: s.cashPart ?? '',
   bank: s.bank ?? {},
   marginAmount: s.marginAmount ?? 0,
@@ -105,14 +106,11 @@ function PledgeSlipCard({ p, setP, sum, rate24, errorFor = () => undefined }) {
         <Grid.Col span={{ base: 12, sm: 6, md: 2.5 }}>
           <TextInput size="xs" label="Pledged with" placeholder="Bank / NBFC" value={p.institution} onChange={(e) => setP({ institution: e.currentTarget.value })} />
         </Grid.Col>
-        <Grid.Col span={{ base: 4, md: 1.83 }}>
+        <Grid.Col span={{ base: 6, md: 2.75 }}>
           <NumberInput size="xs" label="Principal" withAsterisk {...money} value={p.principal} onChange={(v) => setP({ principal: v })} error={errorFor('pledge.principal')} />
         </Grid.Col>
-        <Grid.Col span={{ base: 4, md: 1.83 }}>
+        <Grid.Col span={{ base: 6, md: 2.75 }}>
           <NumberInput size="xs" label="Interest" {...money} value={p.interest} onChange={(v) => setP({ interest: v })} />
-        </Grid.Col>
-        <Grid.Col span={{ base: 4, md: 1.84 }}>
-          <NumberInput size="xs" label="Other charges" {...money} value={p.charges} onChange={(v) => setP({ charges: v })} />
         </Grid.Col>
         <Grid.Col span={{ base: 6, md: 2 }}>
           <NumberInput size="xs" label="Total gross weight (g)" withAsterisk placeholder="from pledge slip" min={0} decimalScale={3} hideControls value={p.gross} onChange={(v) => setP({ gross: v })} error={errorFor('pledge.gross')} />
@@ -123,10 +121,7 @@ function PledgeSlipCard({ p, setP, sum, rate24, errorFor = () => undefined }) {
             <NumberInput size="xs" style={{ flex: 1 }} suffix=" %" min={0} max={100} decimalScale={2} hideControls value={p.purity} onChange={(v) => setP({ purity: v })} aria-label="Purity percent" error={errorFor('pledge.purity')} />
           </Group>
         </Grid.Col>
-        <Grid.Col span={{ base: 12, md: 3 }}>
-          <NumberInput size="xs" label="Customer's other loan on this gold" {...money} value={p.otherLoan} onChange={(v) => setP({ otherLoan: v })} />
-        </Grid.Col>
-        <Grid.Col span={{ base: 12, md: 5 }}>
+        <Grid.Col span={{ base: 12, md: 8 }}>
           <Text size="xs" c="dimmed" mt={{ md: 22 }}>Weight and purity from the slip drive the LTV check only. Each ornament is checked when the gold is collected.</Text>
         </Grid.Col>
       </Grid>
@@ -135,7 +130,7 @@ function PledgeSlipCard({ p, setP, sum, rate24, errorFor = () => undefined }) {
         <Paper p="sm" radius="md" className="release-box">
           <Text size="xs" c="dimmed">Total release amount</Text>
           <Text fz={24} fw={800} c="red.8" className="num" lh={1.2}>{inr(pc.release)}</Text>
-          <Text size="xs" c="dimmed">Principal + interest + other charges</Text>
+          <Text size="xs" c="dimmed">Principal + interest</Text>
         </Paper>
         <Paper p="sm" radius="md" withBorder className="ltv-box" data-band={pc.band?.color}>
           <Group justify="space-between" align="flex-start" wrap="nowrap">
@@ -310,7 +305,7 @@ export function SaleSection({ sale, customer, beforeSubmit, onNext, onCustomerEr
     const base = { ...d, txnModel: sale.txnModel, rate24: sale.rate24 };
     return saleSummary(sale.status === 'approved' || sale.status === 'billed' ? { ...base, approvedAmount: sale.approvedAmount } : base);
   }, [d, sale.status, sale.approvedAmount, sale.txnModel, sale.rate24]);
-  const account = pledge ? Number(d.pledge?.cashWithExec || 0) < sum.payable : d.payoutMode !== 'cash';
+  const account = d.payoutMode !== 'cash';
   const set = (patch) => setD((x) => ({ ...x, ...patch }));
   const setBank = (k, v) => setD((x) => ({ ...x, bank: { ...x.bank, [k]: v } }));
   const setDoc = (k, v) => setD((x) => ({ ...x, docs: { ...x.docs, [k]: v } }));
@@ -508,13 +503,16 @@ export function SaleSection({ sale, customer, beforeSubmit, onNext, onCustomerEr
                 <>
                   <Switch size="sm" label={`Withhold ${GST_PCT}% GST (deducted from payout)`} checked={d.gstWithheld} onChange={(e) => set({ gstWithheld: e.currentTarget.checked })} />
                   {d.gstWithheld && <Text size="xs" c="dimmed" mt={4}>GST {inr(sum.gst)} withheld and remitted to govt.</Text>}
-                  <Paper withBorder p="sm" mt="sm" radius="md">
-                    <Text size="sm" fw={600} mb={6}>Release disbursal split</Text>
-                    <SimpleGrid cols={2} spacing="xs">
-                      <NumberInput size="xs" label="Cash with executive" {...money} max={sum.payable} value={d.pledge.cashWithExec} onChange={(v) => setP({ cashWithExec: v })} error={errorFor('pledge.cashWithExec')} />
-                      <NumberInput size="xs" label="Account / bank transfer" {...money} value={round2(Math.max(0, sum.payable - (Number(d.pledge.cashWithExec) || 0)))} readOnly variant="filled" />
-                    </SimpleGrid>
-                  </Paper>
+                  <Group gap="sm" mt="sm" wrap="nowrap">
+                    <Text size="sm" fw={account ? 600 : 400} c={account ? undefined : 'dimmed'}>Transfer to account</Text>
+                    <Switch
+                      size="md"
+                      checked={!account}
+                      onChange={(e) => set({ payoutMode: e.currentTarget.checked ? 'cash' : 'account' })}
+                      aria-label="Pay the release in cash instead of transfer to account"
+                    />
+                    <Text size="sm" fw={account ? 400 : 600} c={account ? 'dimmed' : undefined}>Cash</Text>
+                  </Group>
                   <Collapse expanded={account}>
                     <Paper withBorder p="sm" mt="sm" radius="md">
                       <Group gap={6} mb={6}>

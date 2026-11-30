@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ActionIcon, Anchor, Button, Group, Menu, Modal, NumberInput, Progress, SegmentedControl, Select, SimpleGrid, Stack, Text, TextInput, Textarea } from '@mantine/core';
+import { ActionIcon, Anchor, Button, Group, Menu, Modal, NumberInput, Progress, Select, SimpleGrid, Stack, Text, TextInput, Textarea } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import { IconAlertTriangle, IconCash, IconCircleCheck, IconDots, IconEdit, IconLifebuoy, IconPlus, IconTrashX } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
@@ -11,7 +11,7 @@ import { fmtDate, inr } from '../lib/format';
 import { RECOVERY_PATHS, RECOVERY_STATUS } from '../config';
 import { BranchSelect, CustomerSelect } from '../components/pickers';
 import { DataTable } from '../components/DataTable';
-import { Empty, PageHeader, SectionCard, StatCard, StatusBadge } from '../components/ui';
+import { Empty, FormModal, PageHeader, SectionCard, StatCard, StatusBadge } from '../components/ui';
 
 function CaseModal({ existing, onClose }) {
   const { user, branchId: scopeBranch } = useAuth();
@@ -35,7 +35,7 @@ function CaseModal({ existing, onClose }) {
     if (ok) onClose();
   };
   return (
-    <Modal opened onClose={onClose} title={existing ? 'Edit recovery case' : 'New recovery case'} size="lg">
+    <FormModal onClose={onClose} title={existing ? 'Edit recovery case' : 'Open recovery case'}>
       <Stack>
         {!existing && !scopeBranch && <BranchSelect value={v.branchId} onChange={(b) => setV({ ...v, branchId: b, assigneeId: null })} withAsterisk />}
         {!existing && (
@@ -57,7 +57,7 @@ function CaseModal({ existing, onClose }) {
           </Button>
         </Group>
       </Stack>
-    </Modal>
+    </FormModal>
   );
 }
 
@@ -105,8 +105,10 @@ export default function Recovery() {
           icon={IconLifebuoy}
           padding={0}
           actions={
-            <SegmentedControl
+            <Select
               size="xs"
+              w={140}
+              aria-label="Show"
               value={filter}
               onChange={setFilter}
               data={[
@@ -128,6 +130,7 @@ export default function Recovery() {
               {
                 key: 'customer',
                 header: 'Customer',
+                mobile: 'title',
                 render: (r) => (
                   <>
                     <Anchor component={Link} to={`/customers/${r.customerId}`} size="sm" fw={500}>{customerById[r.customerId]?.name}</Anchor>
@@ -141,6 +144,7 @@ export default function Recovery() {
               {
                 key: 'progress',
                 header: 'Recovered',
+                mobile: false,
                 render: (r) => (
                   <div style={{ minWidth: 140 }}>
                     <Text size="xs" className="num">{inr(r.recovered)}</Text>
@@ -150,7 +154,7 @@ export default function Recovery() {
               },
               { key: 'outstanding', header: 'Outstanding', align: 'right', sort: (r) => (['recovered', 'written_off'].includes(r.status) ? -1 : outstanding(r)), render: (r) => <Text size="sm" fw={600} c={outstanding(r) > 0 && r.status !== 'written_off' ? 'red' : undefined} className="num">{inr(outstanding(r))}</Text> },
               { key: 'path', header: 'Path', render: (r) => RECOVERY_PATHS.find((p) => p.value === r.path)?.label },
-              { key: 'status', header: 'Status', render: (r) => <StatusBadge status={RECOVERY_STATUS[r.status]} /> },
+              { key: 'status', header: 'Status', mobile: 'badge', render: (r) => <StatusBadge status={RECOVERY_STATUS[r.status]} /> },
               { key: 'assignee', header: 'Assignee', render: (r) => (r.assigneeId ? userById[r.assigneeId]?.name : <Text size="sm" c="dimmed">Unassigned</Text>) },
               {
                 key: 'actions',

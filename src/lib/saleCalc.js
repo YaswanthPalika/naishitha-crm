@@ -80,14 +80,14 @@ export function setRowAmount(row, amount) {
 }
 
 export function blankPledge(extra = {}) {
-  return { slipNo: '', institution: '', principal: '', interest: '', charges: '', gross: '', karat: '22', purity: purityFor('22'), otherLoan: '', cashWithExec: '', ...extra };
+  return { slipNo: '', institution: '', principal: '', interest: '', gross: '', karat: '22', purity: purityFor('22'), ...extra };
 }
 
 /** Gold in pledge: release amount and loan-to-value check from the pledge slip. */
 export function pledgeCalc(p = {}, rate24 = 0) {
-  const release = round2(num(p.principal) + num(p.interest) + num(p.charges));
+  const release = round2(num(p.principal) + num(p.interest));
   const goldValue = round2(num(p.gross) * (num(p.purity) / 100) * num(rate24));
-  const exposure = round2(release + num(p.otherLoan));
+  const exposure = release;
   const ltv = goldValue > 0 ? round2((exposure / goldValue) * 100) : null;
   const band = ltv == null ? null : LTV_BANDS.find((b) => ltv <= b.max);
   return { release, goldValue, exposure, ltv, band };
@@ -100,7 +100,7 @@ export function pledgeCalc(p = {}, rate24 = 0) {
 export function saleSummary({ items = [], marginAmount = 0, gstWithheld = false, approvedAmount = null, txnModel, pledge, rate24 }) {
   const t = itemTotals(items);
   if (txnModel === 'pledge_release') {
-    // The amount is the release (principal + interest + charges), not the ornament value.
+    // The amount is the release (principal + interest), not the ornament value.
     const pc = pledgeCalc(pledge, rate24);
     const final = approvedAmount != null ? round2(num(approvedAmount)) : pc.release;
     const gst = gstWithheld ? round2((final * GST_PCT) / 100) : 0;

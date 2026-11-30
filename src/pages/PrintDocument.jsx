@@ -4,7 +4,7 @@ import { Button, Center, Group, Loader, Text } from '@mantine/core';
 import { IconLock, IconPrinter, IconX } from '@tabler/icons-react';
 import { useData } from '../data/hooks';
 import { useAuth } from '../auth/AuthContext';
-import { isToday } from '../data/selectors';
+import { isGstBill, isToday } from '../data/selectors';
 import { fmtDate, fmtDateTime, inr, maskAccount } from '../lib/format';
 import { totals } from '../lib/calc';
 import { BRAND, TXN_TYPES, idTypeLabel, payoutLabel } from '../config';
@@ -13,7 +13,7 @@ import { Invoice } from '../components/Invoice';
 
 export default function PrintDocument() {
   const { kind, id } = useParams();
-  const { can } = useAuth();
+  const { can, gstOnly } = useAuth();
   const d = useData('transactions', 'estimates', 'customers', 'branches', 'users', 'sales');
   const isBill = kind === 'bill';
   const doc = isBill ? d.transactions.find((t) => t.id === id) : d.estimates.find((e) => e.id === id);
@@ -26,7 +26,9 @@ export default function PrintDocument() {
   // "Print" buttons open this page with ?print=1 to go straight to the print dialog.
   const [params] = useSearchParams();
   const autoPrint = params.get('print') === '1';
-  const ready = !d.loading && !!doc && !!customer && (can('history.view') || isToday(doc.createdAt));
+  // The GST admin can only open GST bills (no estimates, no non-GST bills).
+  const hidden = gstOnly && !(isBill && isGstBill(doc));
+  const ready = !d.loading && !!doc && !!customer && !hidden && (can('history.view') || isToday(doc.createdAt));
   useEffect(() => {
     if (!autoPrint || !ready) return undefined;
     const t = setTimeout(() => window.print(), 400);
@@ -44,7 +46,7 @@ export default function PrintDocument() {
       </Center>
     );
   }
-  if (!doc || !customer) return <Empty title="Document not found" />;
+  if (!doc || !customer || hidden) return <Empty title="Document not found" />;
   if (!can('history.view') && !isToday(doc.createdAt)) {
     return <Empty icon={IconLock} title="Only today's documents can be printed" description="Older bills and estimates are available to head office." />;
   }
@@ -152,8 +154,8 @@ export default function PrintDocument() {
               <tr>
                 <th>Principal</th>
                 <td>{inr(pledge.principal)}</td>
-                <th>Interest + charges</th>
-                <td>{inr((pledge.interest || 0) + (pledge.charges || 0))}</td>
+                <th>Interest</th>
+                <td>{inr(pledge.interest || 0)}</td>
               </tr>
             </tbody>
           </table>

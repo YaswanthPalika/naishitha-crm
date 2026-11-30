@@ -10,12 +10,13 @@ import { useForm } from '@mantine/form';
 import {
   IconAlertTriangle, IconCalendar, IconCash, IconCircleCheck, IconCoins, IconDeviceMobile, IconDiamond,
   IconFileDescription, IconId, IconInfoCircle, IconBuildingBank, IconPhoneCall, IconPrinter, IconUser, IconUserPlus,
-  IconUsers, IconLock,
+  IconUsers, IconLock, IconRefresh,
 } from '@tabler/icons-react';
+import { modals } from '@mantine/modals';
 import { useAuth } from '../auth/AuthContext';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAction, useData } from '../data/hooks';
-import { createSale, saveWalkIn, updateCustomer } from '../data/services';
+import { changeSaleModel, createSale, discardSale, saveWalkIn, updateCustomer } from '../data/services';
 import { notifications } from '@mantine/notifications';
 import { SaleSection } from '../components/SaleSection';
 import { focusFirstError } from '../lib/focusError';
@@ -369,6 +370,79 @@ export default function WalkIn() {
     form.setValues(EMPTY);
   };
 
+  /** Clears the walk-in completely; a draft sale (never sent for approval) is deleted too. */
+  const startOver = () => {
+    const draftSale = sale?.status === 'draft' ? sale : null;
+    modals.openConfirmModal({
+      title: 'Start this walk-in again?',
+      centered: true,
+      children: (
+        <Text size="sm">
+          {draftSale ? (
+            <>Everything on this page will be cleared and draft sale <b>{draftSale.ref}</b> will be deleted. Customer details already saved stay in the system.</>
+          ) : sale ? (
+            <>The page will be cleared for a new walk-in. Sale <b>{sale.ref}</b> has already been sent to head office, so it is kept; you can reopen it from Open sales.</>
+          ) : (
+            <>Everything typed on this page will be cleared.</>
+          )}
+        </Text>
+      ),
+      labels: { confirm: 'Yes, clear everything', cancel: 'Cancel' },
+      confirmProps: { color: 'red' },
+      onConfirm: async () => {
+        if (draftSale) {
+          try {
+            await discardSale(draftSale.id, user);
+          } catch (err) {
+            notifications.show({ color: 'red', title: 'Could not clear the sale', message: err.message });
+            return;
+          }
+        }
+        reset();
+        qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'market-rates' });
+        notifications.show({ color: 'green', message: 'Walk-in cleared. Ready for a new one.' });
+      },
+    });
+  };
+
+  /** Gold in hand ↔ gold in pledge: the gold details (and an open draft sale) start over for the new model. */
+  const changeModel = (next) => {
+    if (!next || next === form.values.txnModel) return;
+    const apply = () =>
+      form.setValues({
+        ...form.values,
+        txnModel: next,
+        grossWeight: '',
+        pieces: '',
+        hallmark: null,
+        ornamentPhotos: [],
+        slipPhotos: [],
+        payoutMode: lookup?.customer?.payoutMode || 'cash',
+      });
+    if (!sale) {
+      apply();
+      return;
+    }
+    const label = TXN_TYPES[next];
+    modals.openConfirmModal({
+      title: `Switch to ${label}?`,
+      centered: true,
+      children: <Text size="sm">The details entered in sale <b>{sale.ref}</b> below (amounts, ornaments, photos and payment) will be cleared so you can fill them in for {label.toLowerCase()}.</Text>,
+      labels: { confirm: `Switch to ${label}`, cancel: 'Cancel' },
+      confirmProps: { color: 'red' },
+      onConfirm: async () => {
+        try {
+          const updated = await changeSaleModel(sale.id, next, user);
+          setFresh({ sale: updated, customer: saleCustomer });
+          apply();
+          await qc.invalidateQueries({ queryKey: ['sales'] });
+        } catch (err) {
+          notifications.show({ color: 'red', title: 'Could not switch', message: err.message });
+        }
+      },
+    });
+  };
+
   const existing = lookup?.customer;
   const v = form.values;
   const gold = v.broughtGold;
@@ -524,6 +598,7 @@ export default function WalkIn() {
   ) : null;
 
   const inactive = existing?.status === 'inactive';
+  const blacklisted = !!existing?.blacklisted;
   // Once a sale is sent for approval the walk-in details can't change any more.
   const locked = !!sale && !['draft', 'rejected'].includes(sale.status);
 
@@ -549,6 +624,11 @@ export default function WalkIn() {
           </Group>
         )}
         <Group gap="xs">
+        {!viewMode && (
+          <Button variant="default" size="xs" leftSection={<IconRefresh size={14} />} onClick={startOver}>
+            Refresh
+          </Button>
+        )}
         {sale?.status === 'billed' && sale.transactionId && (
           <Button size="xs" leftSection={<IconPrinter size={15} />} component="a" href={`/print/bill/${sale.transactionId}`} target="_blank" className="fade-in">
             Print bill
@@ -644,6 +724,11 @@ export default function WalkIn() {
                 <Select label="Relation" placeholder="Select" data={RELATIONS} clearable allowDeselect {...form.getInputProps('nomineeRelation')} />
                 <TextInput label="Nominee mobile" {...phone('nomineePhone')} />
               </SimpleGrid>
+              {blacklisted && (
+                <Alert color="red" variant="filled" icon={<IconAlertTriangle size={16} />} p="xs" mt="sm" title="Blacklisted customer">
+                  {existing.blacklistReason || 'Head office has blacklisted this customer.'} A sale cannot be started. Contact head office.
+                </Alert>
+              )}
               {inactive && (
                 <Alert color="red" icon={<IconAlertTriangle size={16} />} p="xs" mt="sm">
                   This customer is inactive. A manager must reactivate them before a new visit.
@@ -678,12 +763,13 @@ export default function WalkIn() {
           </Grid.Col>
         </Grid>
 
-        {/* Visit */}
-        <Card padding="md">
+        {/* Visit: appears once "Did the customer bring gold today?" is answered (always shown for an open sale). */}
+        {(gold || sale) && (
+        <Card padding="md" className="fade-in">
           <CardTitle icon={IconCoins} title="Visit" hint={ratesToday ? `today's rate · cash ${inr(ratesToday.cash)}/g · IMPS ${inr(ratesToday.imps)}/g` : "today's rate not set yet"} />
 
           {gold === 'yes' && (
-            <Radio.Group label="Transaction model" withAsterisk className="fade-in" {...form.getInputProps('txnModel')}>
+            <Radio.Group label="Transaction model" withAsterisk className="fade-in" {...form.getInputProps('txnModel')} onChange={changeModel}>
               <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" mt={4}>
                 <Choice value={TXN_MODELS[0].value} icon={IconCash} title={TXN_MODELS[0].label} text={TXN_MODELS[0].description} />
                 <Choice value={TXN_MODELS[1].value} icon={IconBuildingBank} title={TXN_MODELS[1].label} text={TXN_MODELS[1].description} />
@@ -702,9 +788,6 @@ export default function WalkIn() {
                 <TextInput placeholder="Note (optional)" aria-label="Reason note" {...form.getInputProps('noGoldNote')} />
               </SimpleGrid>
             </Paper>
-          )}
-          {!gold && (
-            <Text size="sm" c="dimmed">Answer "Did the customer bring gold today?" in the KYC card to continue.</Text>
           )}
 
           <Collapse expanded={gold === 'yes'}>
@@ -780,7 +863,7 @@ export default function WalkIn() {
           ) : (
           <Stack gap="xs" mt="md">
             {gold === 'yes' && (
-              <Button size="md" fullWidth leftSection={<IconCash size={18} />} onClick={proceedToSale} loading={busyIntent === 'sale' || startingSale} disabled={inactive || (!!busyIntent && busyIntent !== 'sale')} className="fade-in">
+              <Button size="md" fullWidth leftSection={<IconCash size={18} />} onClick={proceedToSale} loading={busyIntent === 'sale' || startingSale} disabled={inactive || blacklisted || (!!busyIntent && busyIntent !== 'sale')} className="fade-in">
                 Proceed to sale
               </Button>
             )}
@@ -803,11 +886,12 @@ export default function WalkIn() {
           </Stack>
           )}
         </Card>
+        )}
         </Stack>
         </fieldset>
 
         {sale && <SaleSection
-            key={sale.id + sale.status}
+            key={sale.id + sale.status + sale.txnModel}
             sale={sale}
             customer={saleCustomer}
             beforeSubmit={syncCustomer}

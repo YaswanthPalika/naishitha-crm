@@ -42,3 +42,7 @@ export function update(name, id, patch) {
   if (!updated) throw new Error('Record not found. It may have been removed.');
   return updated;
 }
+
+export function remove(name, id) {
+  writeAll(name, readAll(name).filter((r) => r.id !== id));
+}

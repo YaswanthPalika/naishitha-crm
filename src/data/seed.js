@@ -4,6 +4,8 @@
 import dayjs from 'dayjs';
 import { computeLine, totals } from '../lib/calc';
 import { financialYear, round2 } from '../lib/format';
+import { COMPANY, ORNAMENT_TYPES } from '../config';
+import { buildDemoSales } from './demoSales';
 
 function makeRng(seed) {
   return () => {
@@ -68,7 +70,8 @@ export function buildSeed() {
 
   // ------------------------------------------------------------------- users
   const users = [
-    { id: 'u-admin', name: 'Head Office Admin', username: 'admin', password: 'admin123', role: 'admin', branchId: null, phone: '9000000001' },
+    { id: 'u-admin', name: 'Head Office Admin', username: 'naishitha', password: 'admin123', role: 'admin', branchId: null, phone: '9000000001' },
+    { id: 'u-gst', name: 'Accounts Admin', username: 'admin', password: 'admin123', role: 'admin', gstOnly: true, branchId: null, phone: '9000000002' },
     { id: 'u-1', name: 'Sravani Kota', username: 'pendurthi', password: 'demo123', role: 'manager', branchId: 'br-1', phone: '9000000011' },
     { id: 'u-2', name: 'Anil Varma', username: 'gajuwaka', password: 'demo123', role: 'manager', branchId: 'br-2', phone: '9000000012' },
     { id: 'u-3', name: 'Deepika Mandala', username: 'srikakulam', password: 'demo123', role: 'manager', branchId: 'br-3', phone: '9000000013' },
@@ -483,5 +486,23 @@ export function buildSeed() {
     attendance,
     messages,
     rates,
+    sales: buildDemoSales({ customers, branches, rates, users }),
+    audit: [],
+    dispatches: [],
+    ornaments: ORNAMENT_TYPES.map((name, i) => ({
+      id: `orn-${i + 1}`,
+      code: String(1001 + i),
+      name,
+      metal: 'Gold',
+      sort: i + 1,
+      active: true,
+    })),
+    settings: [{ id: 'company', ...companyDefaults() }],
   };
+}
+
+/** Company profile printed on bills; head office can edit it in Company settings. */
+export function companyDefaults() {
+  const { gstSplit: _split, ...rest } = COMPANY;
+  return { ...rest, address: '' };
 }

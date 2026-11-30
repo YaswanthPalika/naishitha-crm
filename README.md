@@ -16,7 +16,8 @@ npm run build      # production build in dist/
 
 | Username     | Password   | Role           | Sees            |
 |--------------|------------|----------------|-----------------|
-| `admin`      | `admin123` | Super admin    | All branches    |
+| `naishitha`  | `admin123` | Super admin    | All branches, every bill |
+| `admin`      | `admin123` | Admin (GST bills) | All branches, GST bills only |
 | `pendurthi`  | `demo123`  | Branch manager | Pendurthi       |
 | `gajuwaka`   | `demo123`  | Branch manager | Gajuwaka        |
 | `srikakulam` | `demo123`  | Branch manager | Srikakulam      |

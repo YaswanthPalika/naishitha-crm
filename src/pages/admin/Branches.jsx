@@ -1,16 +1,16 @@
 import { useMemo, useState } from 'react';
-import { ActionIcon, Badge, Button, Checkbox, Divider, Group, Menu, Modal, PasswordInput, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
+import { ActionIcon, Badge, Button, Checkbox, Divider, Group, Menu, PasswordInput, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
 import { useForm } from '@mantine/form';
 import { modals } from '@mantine/modals';
 import { IconBuildingStore, IconDots, IconEdit, IconEye, IconPlayerPause, IconPlayerPlay, IconPlus } from '@tabler/icons-react';
 import { useAuth } from '../../auth/AuthContext';
 import { useAction, useData } from '../../data/hooks';
 import { createBranch, setBranchActive, updateBranch } from '../../data/services';
-import { isToday, registerSummary } from '../../data/selectors';
+import { billsFor, isToday, registerSummary } from '../../data/selectors';
 import { fmtDate, inr, todayKey } from '../../lib/format';
-import { digits, isMobile } from '../../lib/validators';
+import { digits, isGstin, isMobile } from '../../lib/validators';
 import { DataTable } from '../../components/DataTable';
-import { Empty, PageHeader, SectionCard } from '../../components/ui';
+import { Empty, FormModal, PageHeader, SectionCard } from '../../components/ui';
 
 function suggestCode(branches) {
   const max = branches.map((b) => parseInt(b.code.replace(/\D/g, ''), 10)).filter(Number.isFinite).reduce((m, n) => Math.max(m, n), 0);
@@ -28,6 +28,8 @@ function BranchModal({ branch, onClose }) {
       name: branch?.name ?? '',
       address: branch?.address ?? '',
       city: branch?.city ?? '',
+      state: branch?.state ?? 'Andhra Pradesh',
+      gstin: branch?.gstin ?? '',
       phone: branch?.phone ?? '',
       withManager: !branch,
       managerName: '',
@@ -39,6 +41,7 @@ function BranchModal({ branch, onClose }) {
       code: (v) => (/^[A-Z0-9]{3,8}$/.test(v) ? null : '3–8 capital letters or digits'),
       name: (v) => (v.trim() ? null : 'Required'),
       city: (v) => (v.trim() ? null : 'Required'),
+      gstin: (v) => (!v || isGstin(v) ? null : 'Not a valid GSTIN'),
       managerName: (v, a) => (a.withManager && !v.trim() ? 'Required' : null),
       managerUsername: (v, a) => (a.withManager && !/^[a-z0-9._-]{3,30}$/.test(v) ? '3–30 lowercase letters, digits, . _ -' : null),
       managerPassword: (v, a) => (a.withManager && v.length < 6 ? 'At least 6 characters' : null),
@@ -47,10 +50,10 @@ function BranchModal({ branch, onClose }) {
   });
 
   return (
-    <Modal opened onClose={onClose} title={branch ? `Edit ${branch.name}` : 'Add branch'} size="lg">
+    <FormModal onClose={onClose} title={branch ? `Edit ${branch.name}` : 'Add branch'}>
       <form
         onSubmit={form.onSubmit(async (v) => {
-          const data = { code: v.code, name: v.name, address: v.address, city: v.city, phone: v.phone };
+          const data = { code: v.code, name: v.name, address: v.address, city: v.city, state: v.state, gstin: v.gstin, phone: v.phone };
           const ok = branch
             ? await update.run(branch.id, data, user)
             : await create.run({ ...data, manager: v.withManager ? { name: v.managerName, username: v.managerUsername, password: v.managerPassword, phone: v.managerPhone } : null }, user);
@@ -68,6 +71,14 @@ function BranchModal({ branch, onClose }) {
               onChange={(e) => form.setFieldValue('code', e.currentTarget.value.toUpperCase())}
             />
             <TextInput label="City" withAsterisk {...form.getInputProps('city')} />
+            <TextInput label="State" {...form.getInputProps('state')} />
+            <TextInput
+              label="GSTIN"
+              placeholder="Branch GSTIN (if registered)"
+              maxLength={15}
+              {...form.getInputProps('gstin')}
+              onChange={(e) => form.setFieldValue('gstin', e.currentTarget.value.toUpperCase())}
+            />
             <TextInput label="Phone" {...form.getInputProps('phone')} />
           </SimpleGrid>
           <TextInput label="Address" {...form.getInputProps('address')} />
@@ -96,12 +107,12 @@ function BranchModal({ branch, onClose }) {
           </Group>
         </Stack>
       </form>
-    </Modal>
+    </FormModal>
   );
 }
 
 export default function Branches() {
-  const { user, setScope } = useAuth();
+  const { user, setScope, gstOnly } = useAuth();
   const d = useData('branches', 'users', 'customers', 'transactions', 'registers', 'cash');
   const toggle = useAction(setBranchActive, { success: (b) => `${b.name} is now ${b.active ? 'active' : 'inactive'}` });
   const [editing, setEditing] = useState(null);
@@ -109,17 +120,18 @@ export default function Branches() {
   const stats = useMemo(() => {
     const m = {};
     for (const b of d.branches) {
-      const txns = d.transactions.filter((t) => t.branchId === b.id && t.status === 'paid');
+      const txns = billsFor(d.transactions, gstOnly).filter((t) => t.branchId === b.id && t.status === 'paid');
       m[b.id] = {
         managers: d.users.filter((u) => u.branchId === b.id && u.role === 'manager' && u.active).map((u) => u.name),
         staff: d.users.filter((u) => u.branchId === b.id && u.active).length,
         customers: d.customers.filter((c) => c.branchId === b.id).length,
         today: txns.filter((t) => isToday(t.createdAt)).reduce((s, t) => s + t.amount, 0),
+        gold: txns.reduce((s, t) => s + (t.netWeight || 0), 0),
         cash: registerSummary(d.registers, d.cash, b.id, todayKey()).balance,
       };
     }
     return m;
-  }, [d]);
+  }, [d, gstOnly]);
 
   return (
     <>
@@ -133,19 +145,32 @@ export default function Branches() {
         <DataTable
           loading={d.loading}
           rows={d.branches}
-          minWidth={960}
+          minWidth={1180}
           initialSort={{ key: 'code', dir: 'asc' }}
           empty={<Empty icon={IconBuildingStore} title="No branches yet" />}
           columns={[
-            { key: 'code', header: 'Code', sort: (b) => b.code, render: (b) => <Text className="mono" fw={600}>{b.code}</Text> },
-            { key: 'name', header: 'Branch', sort: (b) => b.name, render: (b) => (<><Text size="sm" fw={500}>{b.name}</Text><Text size="xs" c="dimmed">{b.city}</Text></>) },
+            { key: 'code', header: 'Code', mobile: false, sort: (b) => b.code, render: (b) => <Text className="mono" fw={600}>{b.code}</Text> },
+            {
+              key: 'name',
+              header: 'Branch',
+              mobile: 'title',
+              sort: (b) => b.name,
+              render: (b) => (
+                <>
+                  <Text size="sm" fw={500}>{b.name} <Text span size="xs" c="dimmed" className="mono">{b.code}</Text></Text>
+                  <Text size="xs" c="dimmed">{[b.city, b.state].filter(Boolean).join(', ')}</Text>
+                </>
+              ),
+            },
+            { key: 'gstin', header: 'GSTIN', render: (b) => (b.gstin ? <Text size="sm" className="mono">{b.gstin}</Text> : <Badge color="yellow" variant="light">Not set</Badge>) },
             { key: 'manager', header: 'Manager(s)', render: (b) => (stats[b.id]?.managers.length ? stats[b.id].managers.join(', ') : <Text size="sm" c="orange">No manager</Text>) },
             { key: 'staff', header: 'Users', align: 'right', render: (b) => stats[b.id]?.staff },
+            { key: 'gold', header: 'Gold purchased', align: 'right', sort: (b) => stats[b.id]?.gold, render: (b) => <span className="num">{(stats[b.id]?.gold ?? 0).toFixed(3)} g</span> },
             { key: 'customers', header: 'Customers', align: 'right', sort: (b) => stats[b.id]?.customers, render: (b) => stats[b.id]?.customers },
             { key: 'today', header: 'Payout today', align: 'right', sort: (b) => stats[b.id]?.today, render: (b) => <span className="num">{inr(stats[b.id]?.today)}</span> },
             { key: 'cash', header: 'Cash in register', align: 'right', render: (b) => <span className="num">{inr(stats[b.id]?.cash)}</span> },
-            { key: 'since', header: 'Since', render: (b) => fmtDate(b.createdAt) },
-            { key: 'status', header: 'Status', render: (b) => <Badge color={b.active ? 'green' : 'gray'}>{b.active ? 'Active' : 'Inactive'}</Badge> },
+            { key: 'since', header: 'Since', mobile: false, render: (b) => fmtDate(b.createdAt) },
+            { key: 'status', header: 'Status', mobile: 'badge', render: (b) => <Badge color={b.active ? 'green' : 'gray'}>{b.active ? 'Active' : 'Inactive'}</Badge> },
             {
               key: 'actions',
               header: '',

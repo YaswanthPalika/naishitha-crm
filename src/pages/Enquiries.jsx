@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
-import { ActionIcon, Alert, Anchor, Badge, Button, Group, Modal, SegmentedControl, Stack, Text, Textarea, Tooltip } from '@mantine/core';
+import { ActionIcon, Alert, Anchor, Badge, Button, Group, ScrollArea, SegmentedControl, Stack, Text, Textarea, Tooltip } from '@mantine/core';
 import { DatePickerInput } from '@mantine/dates';
 import { IconCalendarEvent, IconCheck, IconInfoCircle, IconMessageQuestion, IconRotate, IconUserPlus } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
@@ -10,7 +10,7 @@ import { updateEnquiry } from '../data/services';
 import { inScope } from '../data/selectors';
 import { fmtDate, fmtDateTime, todayKey } from '../lib/format';
 import { DataTable } from '../components/DataTable';
-import { Empty, PageHeader, SectionCard } from '../components/ui';
+import { Empty, FormModal, PageHeader, SectionCard } from '../components/ui';
 
 function FollowUpBadge({ date, status }) {
   if (!date) return <Text size="sm" c="dimmed">—</Text>;
@@ -48,11 +48,8 @@ export default function Enquiries() {
           </Alert>
         )}
 
-        <SectionCard
-          title="Enquiries"
-          icon={IconMessageQuestion}
-          padding={0}
-          actions={
+        <SectionCard title="Enquiries" icon={IconMessageQuestion} padding={0}>
+          <ScrollArea type="never" px="sm" pt="sm">
             <SegmentedControl
               size="xs"
               value={filter}
@@ -64,8 +61,7 @@ export default function Enquiries() {
                 { value: 'all', label: 'All' },
               ]}
             />
-          }
-        >
+          </ScrollArea>
           <DataTable
             loading={d.loading}
             rows={rows}
@@ -77,6 +73,7 @@ export default function Enquiries() {
               {
                 key: 'customer',
                 header: 'Customer',
+                mobile: 'title',
                 sort: (e) => customerById[e.customerId]?.name,
                 render: (e) => (
                   <>
@@ -88,7 +85,7 @@ export default function Enquiries() {
               { key: 'branch', header: 'Branch', hidden: !!branchId, render: (e) => branchById[e.branchId]?.name },
               { key: 'note', header: 'What they asked', render: (e) => <Text size="sm" lineClamp={2} maw={320}>{e.note || '—'}</Text> },
               { key: 'follow', header: 'Follow-up', sort: (e) => (e.status === 'open' ? e.followUpDate ?? '9999' : 'zzzz'), render: (e) => <FollowUpBadge date={e.followUpDate} status={e.status} /> },
-              { key: 'status', header: 'Status', render: (e) => <Badge color={e.status === 'open' ? 'blue' : 'gray'}>{e.status === 'open' ? 'Open' : 'Closed'}</Badge> },
+              { key: 'status', header: 'Status', mobile: 'badge', render: (e) => <Badge color={e.status === 'open' ? 'blue' : 'gray'}>{e.status === 'open' ? 'Open' : 'Closed'}</Badge> },
               {
                 key: 'actions',
                 header: '',
@@ -128,11 +125,11 @@ export default function Enquiries() {
         </SectionCard>
       </Stack>
 
-      <Modal opened={!!editing} onClose={() => setEditing(null)} title="Reschedule follow-up">
+      <FormModal opened={!!editing} onClose={() => setEditing(null)} title="Reschedule follow-up" size="md">
         <Stack>
           <DatePickerInput label="Follow-up date" value={follow} onChange={setFollow} minDate={dayjs().format('YYYY-MM-DD')} valueFormat="DD MMM YYYY" clearable />
           <Textarea label="Note" autosize minRows={2} value={note} onChange={(e) => setNote(e.currentTarget.value)} />
-          <Group justify="flex-end">
+          <Group justify="flex-end" grow>
             <Button variant="default" onClick={() => setEditing(null)}>Cancel</Button>
             <Button
               loading={update.loading}
@@ -144,7 +141,7 @@ export default function Enquiries() {
             </Button>
           </Group>
         </Stack>
-      </Modal>
+      </FormModal>
     </>
   );
 }

@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
-import { ActionIcon, Badge, Button, Card, Chip, Group, Modal, Select, SimpleGrid, Stack, Text, TextInput, Textarea, Tooltip } from '@mantine/core';
+import { ActionIcon, Badge, Button, Card, Chip, Group, Select, SimpleGrid, Stack, Text, TextInput, Textarea, Tooltip } from '@mantine/core';
 import { DateTimePicker } from '@mantine/dates';
 import { useForm } from '@mantine/form';
-import { IconEdit, IconFilter, IconPhoneCall, IconPlus, IconSearch, IconUserPlus } from '@tabler/icons-react';
+import { IconCalendarEvent, IconChartPie, IconEdit, IconFilter, IconPhoneCall, IconPlus, IconSearch, IconUserPlus, IconUsers } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
 import { useAction, useData } from '../data/hooks';
 import { logLeadCall, saveLead } from '../data/services';
@@ -14,7 +14,7 @@ import { digits, isMobile } from '../lib/validators';
 import { LEAD_SOURCES, LEAD_STATUSES, leadStatus } from '../config';
 import { BranchSelect } from '../components/pickers';
 import { DataTable } from '../components/DataTable';
-import { Empty, PageHeader, SectionCard } from '../components/ui';
+import { Empty, FormModal, PageHeader, SectionCard, StatCard } from '../components/ui';
 
 function LeadModal({ lead, onClose }) {
   const { user, branchId: scopeBranch } = useAuth();
@@ -42,7 +42,7 @@ function LeadModal({ lead, onClose }) {
   const staff = users.filter((u) => u.active && u.branchId === form.values.branchId).map((u) => ({ value: u.id, label: u.name }));
 
   return (
-    <Modal opened onClose={onClose} title={lead?.id ? 'Edit lead' : 'Add lead'} size="lg">
+    <FormModal onClose={onClose} title={lead?.id ? 'Edit lead' : 'Add lead'}>
       <form
         onSubmit={form.onSubmit(async (v) => {
           const ok = await save.run(lead?.id ?? null, { ...v, appointmentAt: v.appointmentAt ? dayjs(v.appointmentAt).toISOString() : null }, user);
@@ -74,7 +74,7 @@ function LeadModal({ lead, onClose }) {
           </Group>
         </Stack>
       </form>
-    </Modal>
+    </FormModal>
   );
 }
 
@@ -115,6 +115,25 @@ export default function Leads() {
         }
       />
 
+      <SimpleGrid cols={{ base: 2, md: 4 }} mb="lg">
+        <StatCard label="Total leads" value={scoped.length} icon={IconUsers} loading={d.loading} />
+        <StatCard label="This month" value={scoped.filter((l) => dayjs(l.createdAt).isSame(dayjs(), 'month')).length} icon={IconCalendarEvent} color="green" loading={d.loading} />
+        <StatCard
+          label="Conversion rate"
+          value={`${scoped.length ? Math.round((counts.converted / scoped.length) * 100) : 0}%`}
+          icon={IconChartPie}
+          color="yellow"
+          loading={d.loading}
+        />
+        <StatCard
+          label="Appointments due"
+          value={scoped.filter((l) => l.status === 'appointment' && l.appointmentAt && !dayjs(l.appointmentAt).isAfter(dayjs(), 'day')).length}
+          icon={IconPhoneCall}
+          color="red"
+          loading={d.loading}
+        />
+      </SimpleGrid>
+
       <Card mb="lg">
         <Stack gap="sm">
           <Chip.Group value={status} onChange={setStatus}>
@@ -129,9 +148,10 @@ export default function Leads() {
             </Group>
           </Chip.Group>
           <Group gap="sm" wrap="wrap">
-            <TextInput placeholder="Search name or mobile" leftSection={<IconSearch size={16} />} value={q} onChange={(e) => setQ(e.currentTarget.value)} style={{ flex: 1, minWidth: 220 }} />
+            <TextInput placeholder="Search name or mobile" leftSection={<IconSearch size={16} />} value={q} onChange={(e) => setQ(e.currentTarget.value)} style={{ flex: 1, minWidth: 200 }} />
             <Select
-              w={220}
+              w={{ base: '100%', xs: 220 }}
+              aria-label="Assigned to"
               value={assignee}
               onChange={setAssignee}
               data={[{ value: 'all', label: 'Anyone' }, { value: 'none', label: 'Unassigned' }, ...assignees.map((u) => ({ value: u.id, label: u.name }))]}
@@ -148,10 +168,10 @@ export default function Leads() {
           initialSort={{ key: 'updated', dir: 'desc' }}
           empty={<Empty icon={IconFilter} title="No leads match" description="Change the filters or add a new lead." />}
           columns={[
-            { key: 'name', header: 'Name / mobile', sort: (l) => l.name, render: (l) => (<><Text size="sm" fw={500}>{l.name}</Text><Text size="xs" c="dimmed" className="num">{l.mobile}</Text></>) },
+            { key: 'name', header: 'Name / mobile', mobile: 'title', sort: (l) => l.name, render: (l) => (<><Text size="sm" fw={500}>{l.name}</Text><Text size="xs" c="dimmed" className="num">{l.mobile}</Text></>) },
             { key: 'branch', header: 'Branch', hidden: !!branchId, render: (l) => branchById[l.branchId]?.name },
             { key: 'source', header: 'Source', sort: (l) => l.source, render: (l) => l.source },
-            { key: 'status', header: 'Status', sort: (l) => LEAD_STATUSES.findIndex((s) => s.value === l.status), render: (l) => <Badge color={leadStatus(l.status).color}>{leadStatus(l.status).label}</Badge> },
+            { key: 'status', header: 'Status', mobile: 'badge', sort: (l) => LEAD_STATUSES.findIndex((s) => s.value === l.status), render: (l) => <Badge color={leadStatus(l.status).color}>{leadStatus(l.status).label}</Badge> },
             { key: 'assigned', header: 'Assigned to', render: (l) => (l.assignedTo ? userById[l.assignedTo]?.name : <Text size="sm" c="dimmed">Unassigned</Text>) },
             {
               key: 'appt',

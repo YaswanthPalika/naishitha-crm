@@ -1,19 +1,124 @@
 import { useState } from 'react';
-import { Alert, Button, Grid, Group, NumberInput, Stack, Text } from '@mantine/core';
+import { Alert, Badge, Button, Grid, Group, NumberInput, Paper, SimpleGrid, Stack, Text, Textarea } from '@mantine/core';
+import { DatePickerInput } from '@mantine/dates';
 import { LineChart } from '@mantine/charts';
 import { modals } from '@mantine/modals';
-import { IconAlertTriangle, IconChartLine, IconCoins, IconDatabase, IconRefresh } from '@tabler/icons-react';
+import {
+  IconAlertTriangle, IconCalendar, IconCalendarPlus, IconChartLine, IconCoins, IconDatabase, IconHistory, IconLock, IconPencil, IconRefresh,
+} from '@tabler/icons-react';
 import dayjs from 'dayjs';
 import { useAuth } from '../../auth/AuthContext';
 import { useAction, useData } from '../../data/hooks';
-import { resetDemoData, setTodaysRates } from '../../data/services';
+import { rateLocked, resetDemoData, setRateForDate, setTodaysRates } from '../../data/services';
 import { fmtDate, fmtDateTime, inr, todayKey } from '../../lib/format';
 import { DataTable } from '../../components/DataTable';
-import { PageHeader, SectionCard } from '../../components/ui';
+import { FormModal, PageHeader, SectionCard } from '../../components/ui';
+
+/** Karat rates are worked out from the 24K rate by purity. */
+const KARAT_GRID = [
+  { label: '24K', pct: 99.9 },
+  { label: '22K', pct: 91.67 },
+  { label: '20K', pct: 83.33 },
+  { label: '18K', pct: 75 },
+  { label: '16K', pct: 66.67 },
+  { label: '14K', pct: 58.33 },
+];
+const karat = (rate24, pct) => (Number(rate24) > 0 ? (Number(rate24) * pct) / 100 : 0);
+const num = (v) => (v === '' || v == null ? null : Number(v));
+
+function KaratGrid({ title, rate }) {
+  return (
+    <div>
+      <Group gap={6} mb={6}>
+        <Text size="sm" fw={700} c="gold.4">{title}</Text>
+        <Text size="xs" c="gray.5" className="num">{rate > 0 ? `${inr(rate)}/g (24K)` : 'not set'}</Text>
+      </Group>
+      <SimpleGrid cols={{ base: 3, sm: 6 }} spacing={6}>
+        {KARAT_GRID.map((k) => (
+          <Paper key={k.label} p={8} radius="sm" bg="rgba(255,255,255,0.08)" ta="center">
+            <Text size="xs" fw={700} c="gold.3">{k.label}</Text>
+            <Text size="xs" c="gray.4">{k.pct}%</Text>
+            <Text size="sm" fw={700} c="white" className="num" style={{ whiteSpace: 'normal' }}>{inr(karat(rate, k.pct))}</Text>
+          </Paper>
+        ))}
+      </SimpleGrid>
+    </div>
+  );
+}
+
+/** Set or correct the rate for any day up to today. Changing an existing rate needs a reason. */
+function RateModal({ initial, rates, onClose }) {
+  const { user } = useAuth();
+  const save = useAction(setRateForDate, { success: (r) => `Rate for ${fmtDate(r.date)} saved` });
+  const [v, setV] = useState(() => ({
+    date: initial?.date ?? todayKey(),
+    cash: initial?.cash ?? '',
+    imps: initial?.imps ?? '',
+    silver: initial?.silver ?? '',
+    reason: '',
+  }));
+  const existing = rates.find((r) => r.date === v.date);
+  const pick = (date) => {
+    const row = rates.find((r) => r.date === date);
+    setV({ date, cash: row?.cash ?? v.cash, imps: row?.imps ?? v.imps, silver: row?.silver ?? v.silver, reason: '' });
+  };
+  const submit = async () => {
+    const ok = await save.run({ date: v.date, cash: num(v.cash), imps: num(v.imps) ?? num(v.cash), silver: num(v.silver), reason: v.reason }, user);
+    if (ok) onClose();
+  };
+
+  return (
+    <FormModal onClose={onClose} title="Set / edit rate for a date" size="md">
+      <Stack>
+        <Alert color="yellow" variant="light" icon={<IconAlertTriangle size={16} />} p="xs">
+          <Text size="xs">
+            Use this to backfill a missing past rate or correct a wrong one. Bills already made on that day are <b>not</b> recalculated. Every change is
+            recorded in the audit log with your reason.
+          </Text>
+        </Alert>
+        <DatePickerInput
+          label="Date"
+          withAsterisk
+          leftSection={<IconCalendar size={16} />}
+          valueFormat="DD MMM YYYY"
+          maxDate={todayKey()}
+          value={v.date}
+          onChange={(d) => d && pick(dayjs(d).format('YYYY-MM-DD'))}
+          description="Cannot be a future date"
+        />
+        <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+          <NumberInput label="24K cash (₹/g)" withAsterisk prefix="₹ " min={0} decimalScale={2} value={v.cash} onChange={(x) => setV({ ...v, cash: x })} data-autofocus />
+          <NumberInput label="24K IMPS (₹/g)" placeholder="Same as cash" prefix="₹ " min={0} decimalScale={2} value={v.imps} onChange={(x) => setV({ ...v, imps: x })} />
+          <NumberInput label="Silver (₹/g)" withAsterisk prefix="₹ " min={0} decimalScale={2} value={v.silver} onChange={(x) => setV({ ...v, silver: x })} />
+        </SimpleGrid>
+        <Textarea
+          label="Reason"
+          withAsterisk={!!existing}
+          description={existing ? `A rate of ${inr(existing.cash)}/g is already set for this day — say why it is changing.` : 'Optional for a new day'}
+          placeholder="e.g. MCX correction, missed entry, owner adjustment"
+          autosize
+          minRows={2}
+          value={v.reason}
+          onChange={(e) => setV({ ...v, reason: e.currentTarget.value })}
+        />
+        <Group justify="flex-end">
+          <Button variant="default" onClick={onClose}>Cancel</Button>
+          <Button
+            loading={save.loading}
+            disabled={!(Number(v.cash) > 0) || !(Number(v.silver) > 0) || (!!existing && !v.reason.trim())}
+            onClick={submit}
+          >
+            Save rate
+          </Button>
+        </Group>
+      </Stack>
+    </FormModal>
+  );
+}
 
 export default function Settings() {
   const { user, logout } = useAuth();
-  const d = useData('rates', 'users');
+  const d = useData('rates', 'users', 'transactions', 'estimates', 'sales');
   const save = useAction(setTodaysRates, { success: "Today's rates saved" });
   const reset = useAction(resetDemoData, { success: 'Demo data has been reset' });
 
@@ -21,13 +126,33 @@ export default function Settings() {
   const today = sorted.find((r) => r.date === todayKey());
   const latest = sorted[0];
   const [v, setV] = useState(null);
-  const values = v ?? { cash: today?.cash ?? latest?.cash ?? '', imps: today?.imps ?? latest?.imps ?? '', silver: today?.silver ?? latest?.silver ?? '' };
+  const [modal, setModal] = useState(null); // { initial? }
+  const values = v ?? { cash: today?.cash ?? latest?.cash ?? '', imps: today?.imps ?? latest?.imps ?? '', silver: today?.silver ?? latest?.silver ?? '', reason: '' };
   const userById = Object.fromEntries(d.users.map((u) => [u.id, u]));
   const chart = [...sorted].slice(0, 30).reverse().map((r) => ({ day: dayjs(r.date).format('DD MMM'), Cash: r.cash, IMPS: r.imps }));
 
+  // The rate locks once the first bill, estimate or sale of the day is made; changing it then needs a reason.
+  const locked = !d.loading && rateLocked(todayKey());
+  const cashNow = num(values.cash);
+  const impsNow = num(values.imps) ?? cashNow;
+  const changed = !!today && (cashNow !== today.cash || impsNow !== today.imps || num(values.silver) !== today.silver);
+  const needsReason = locked && changed;
+  const shown = { cash: cashNow ?? 0, imps: impsNow ?? 0, silver: num(values.silver) ?? 0 };
+
+  const trend = chart.length > 1 ? chart[chart.length - 1].Cash - chart[0].Cash : 0;
+  const trendPct = chart.length > 1 && chart[0].Cash ? (trend / chart[0].Cash) * 100 : 0;
+
   return (
     <>
-      <PageHeader title="Rates & settings" subtitle="Set the daily gold rate used for all estimates and bills." />
+      <PageHeader
+        title="Gold rate"
+        subtitle="Set the daily 24K buying rate used for every estimate and bill."
+        actions={
+          <Button variant="default" leftSection={<IconCalendarPlus size={16} />} onClick={() => setModal({})}>
+            Set rate for a date
+          </Button>
+        }
+      />
       <Stack gap="lg">
         {!today && (
           <Alert color="red" icon={<IconAlertTriangle size={18} />}>
@@ -37,60 +162,124 @@ export default function Settings() {
 
         <Grid gutter="lg">
           <Grid.Col span={{ base: 12, md: 5 }}>
-            <SectionCard title={`Today's rate · ${fmtDate(todayKey())}`} icon={IconCoins} h="100%">
+            <SectionCard title={`Today's 24K buying rate · ${fmtDate(todayKey())}`} icon={IconCoins} h="100%">
               <Stack>
-                <NumberInput label="Gold 24K — cash basis (₹/g)" prefix="₹ " min={0} decimalScale={2} value={values.cash} onChange={(x) => setV({ ...values, cash: x })} />
-                <NumberInput label="Gold 24K — IMPS / bank basis (₹/g)" prefix="₹ " min={0} decimalScale={2} value={values.imps} onChange={(x) => setV({ ...values, imps: x })} />
-                <NumberInput label="Silver (₹/g)" prefix="₹ " min={0} decimalScale={2} value={values.silver} onChange={(x) => setV({ ...values, silver: x })} />
+                {locked && (
+                  <Alert color="yellow" variant="light" icon={<IconLock size={16} />} p="xs">
+                    <Text size="xs">
+                      Rate is <b>locked</b> — today's first transaction has been made. Changing it needs a reason.
+                    </Text>
+                  </Alert>
+                )}
+                <NumberInput label="24K cash rate (₹/g)" withAsterisk prefix="₹ " min={0} decimalScale={2} size="md" value={values.cash} onChange={(x) => setV({ ...values, cash: x })} />
+                <SimpleGrid cols={2} spacing="sm">
+                  <NumberInput label="IMPS (₹/g)" placeholder="Same as cash" prefix="₹ " min={0} decimalScale={2} value={values.imps} onChange={(x) => setV({ ...values, imps: x })} />
+                  <NumberInput label="Silver (₹/g)" withAsterisk prefix="₹ " min={0} decimalScale={2} value={values.silver} onChange={(x) => setV({ ...values, silver: x })} />
+                </SimpleGrid>
+                <Text size="xs" c="dimmed">Leave IMPS blank to use the cash rate. Silver is separate.</Text>
+                {needsReason && (
+                  <Textarea
+                    label="Reason for changing the locked rate"
+                    withAsterisk
+                    placeholder="e.g. MCX correction, error in earlier entry"
+                    autosize
+                    minRows={2}
+                    value={values.reason}
+                    onChange={(e) => setV({ ...values, reason: e.currentTarget.value })}
+                  />
+                )}
                 {today && (
                   <Text size="xs" c="dimmed">
-                    Last set {fmtDateTime(today.createdAt)} by {userById[today.setBy]?.name ?? '—'}. Saving again updates today's rate.
+                    Last set {fmtDateTime(today.createdAt)} by {userById[today.setBy]?.name ?? '—'}.
                   </Text>
                 )}
-                <Group justify="flex-end">
-                  <Button
-                    loading={save.loading}
-                    onClick={async () => {
-                      if (await save.run({ cash: Number(values.cash), imps: Number(values.imps), silver: Number(values.silver) }, user)) setV(null);
-                    }}
-                  >
-                    {today ? 'Update rate' : 'Set rate'}
-                  </Button>
-                </Group>
+                <Button
+                  fullWidth
+                  loading={save.loading}
+                  disabled={!(Number(values.cash) > 0) || !(Number(values.silver) > 0) || (needsReason && !values.reason?.trim())}
+                  onClick={async () => {
+                    if (await save.run({ cash: cashNow, imps: impsNow, silver: num(values.silver), reason: values.reason ?? '' }, user)) setV(null);
+                  }}
+                >
+                  {today ? 'Update rate' : 'Set rate'}
+                </Button>
               </Stack>
             </SectionCard>
           </Grid.Col>
           <Grid.Col span={{ base: 12, md: 7 }}>
-            <SectionCard title="Rate trend — last 30 days" icon={IconChartLine} h="100%">
-              <LineChart
-                h={260}
-                data={chart}
-                dataKey="day"
-                series={[
-                  { name: 'Cash', color: 'gold.6' },
-                  { name: 'IMPS', color: 'blue.6' },
-                ]}
-                valueFormatter={(n) => inr(n)}
-                curveType="monotone"
-                withDots={false}
-                yAxisProps={{ domain: ['dataMin - 50', 'dataMax + 50'], width: 90 }}
-                gridAxis="y"
-              />
-            </SectionCard>
+            <Paper p="lg" radius="md" h="100%" style={{ background: 'linear-gradient(135deg, #2b1d10 0%, #5a1f24 100%)' }}>
+              <Stack gap="md">
+                <Group justify="space-between" wrap="wrap" gap="xs">
+                  <Text fw={700} c="gold.3">Auto-calculated karat rates</Text>
+                  {locked ? <Badge color="yellow" leftSection={<IconLock size={12} />}>Locked</Badge> : <Badge color="green">Active</Badge>}
+                </Group>
+                <KaratGrid title="Cash" rate={shown.cash} />
+                <KaratGrid title="IMPS" rate={shown.imps} />
+                <Text size="sm" c="gray.3" className="num">
+                  Silver — <b>{inr(shown.silver)}/g</b>
+                  {today && <Text span size="xs" c="gray.5"> · set {fmtDateTime(today.createdAt)}</Text>}
+                </Text>
+              </Stack>
+            </Paper>
           </Grid.Col>
         </Grid>
 
-        <SectionCard title="Rate history" icon={IconCoins} padding={0}>
+        <SectionCard
+          title="30-day rate trend (24K ₹/g)"
+          icon={IconChartLine}
+          actions={
+            chart.length > 1 && (
+              <Badge color={trend < 0 ? 'red' : 'green'} variant="filled" className="num">
+                {trend < 0 ? '▼' : '▲'} {inr(Math.abs(trend))} ({Math.abs(trendPct).toFixed(2)}%)
+              </Badge>
+            )
+          }
+        >
+          <LineChart
+            h={260}
+            data={chart}
+            dataKey="day"
+            series={[
+              { name: 'Cash', color: 'gold.6' },
+              { name: 'IMPS', color: 'blue.6' },
+            ]}
+            valueFormatter={(n) => inr(n)}
+            curveType="monotone"
+            withDots={false}
+            yAxisProps={{ domain: ['dataMin - 50', 'dataMax + 50'], width: 90 }}
+            gridAxis="y"
+          />
+        </SectionCard>
+
+        <SectionCard title="Rate history" icon={IconHistory} padding={0}>
           <DataTable
             rows={sorted}
             pageSize={10}
-            minWidth={560}
+            minWidth={820}
             columns={[
-              { key: 'date', header: 'Date', render: (r) => fmtDate(r.date) },
-              { key: 'cash', header: 'Cash (₹/g)', align: 'right', render: (r) => <span className="num">{inr(r.cash)}</span> },
-              { key: 'imps', header: 'IMPS (₹/g)', align: 'right', render: (r) => <span className="num">{inr(r.imps)}</span> },
-              { key: 'silver', header: 'Silver (₹/g)', align: 'right', render: (r) => <span className="num">{inr(r.silver)}</span> },
+              { key: 'date', header: 'Date', mobile: 'title', render: (r) => fmtDate(r.date) },
+              { key: 'cash', header: '24K', align: 'right', render: (r) => <span className="num">{inr(r.cash)}</span> },
+              { key: 'k22', header: '22K', align: 'right', render: (r) => <span className="num">{inr(karat(r.cash, 91.67))}</span> },
+              { key: 'k18', header: '18K', align: 'right', render: (r) => <span className="num">{inr(karat(r.cash, 75))}</span> },
+              { key: 'imps', header: 'IMPS', align: 'right', render: (r) => <span className="num">{inr(r.imps)}</span> },
+              {
+                key: 'status',
+                header: 'Status',
+                mobile: 'badge',
+                render: (r) => (rateLocked(r.date) ? <Badge color="yellow" leftSection={<IconLock size={11} />}>Locked</Badge> : <Badge color="green">Active</Badge>),
+              },
               { key: 'by', header: 'Set by', render: (r) => userById[r.setBy]?.name ?? '—' },
+              { key: 'reason', header: 'Last change reason', render: (r) => <Text size="sm" c={r.reason ? undefined : 'dimmed'}>{r.reason || '—'}</Text> },
+              {
+                key: 'edit',
+                header: '',
+                align: 'right',
+                render: (r) => (
+                  <Button size="xs" variant="light" leftSection={<IconPencil size={14} />} onClick={() => setModal({ initial: r })}>
+                    Edit
+                  </Button>
+                ),
+              },
             ]}
           />
         </SectionCard>
@@ -122,6 +311,8 @@ export default function Settings() {
           </Group>
         </SectionCard>
       </Stack>
+
+      {modal && <RateModal initial={modal.initial} rates={d.rates} onClose={() => setModal(null)} />}
     </>
   );
 }

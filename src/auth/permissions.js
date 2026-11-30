@@ -27,3 +27,16 @@ export function can(user, permission) {
   const perms = ROLE_PERMISSIONS[user.role] ?? [];
   return perms.includes('*') || perms.includes(permission);
 }
+
+// Pages only head office can open (the rest are shared with branch users).
+const HEAD_OFFICE_PATHS = [
+  '/admin', '/settings', '/inventory', '/bills', '/cash-register', '/blacklist', '/reports', '/audit',
+  '/ornaments', '/company', '/leads', '/renewals', '/recovery', '/funds',
+];
+
+/** Whether this user may open the page at `path` (used to decide where to land after signing in). */
+export function canOpenPath(user, path) {
+  if (!user || !path || path === '/login') return false;
+  const headOfficeOnly = HEAD_OFFICE_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
+  return !headOfficeOnly || can(user, 'branches.manage');
+}

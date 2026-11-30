@@ -204,9 +204,16 @@ export const CASH_CATEGORIES = {
 
 export const ROLE_LABEL = {
   admin: 'Super admin',
+  gst_admin: 'Admin (GST bills)',
   manager: 'Branch manager',
   staff: 'Branch staff',
 };
+
+/**
+ * Role key for labels and forms. The GST admin is stored as role 'admin' with `gstOnly: true`:
+ * same powers as the super admin, but only GST bills are shown to them.
+ */
+export const roleOf = (u) => (u?.role === 'admin' && u?.gstOnly ? 'gst_admin' : u?.role);
 
 /**
  * Live market reference shown in the header. The international spot price is

@@ -6,7 +6,7 @@ import { DatePickerInput } from '@mantine/dates';
 import { IconArrowRight, IconCalendar, IconEye, IconPrinter, IconCash, IconCoins, IconDownload, IconReceipt2, IconScale, IconSearch } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
 import { useData } from '../data/hooks';
-import { inScope } from '../data/selectors';
+import { billsFor, inScope } from '../data/selectors';
 import { downloadCsv, fmtDateTime, grams, inr, todayKey } from '../lib/format';
 import { SALE_STATUS, TXN_TYPES, payoutLabel } from '../config';
 import { DataTable } from '../components/DataTable';
@@ -19,11 +19,13 @@ const PRESETS = {
 };
 
 export default function Transactions() {
-  const { branchId, can, isAdmin } = useAuth();
+  const { branchId, can, isAdmin, gstOnly } = useAuth();
   const d = useData('transactions', 'customers', 'branches', 'sales');
   const navigate = useNavigate();
 
   const history = can('history.view');
+  // Margin is internal: only the super admin sees it (never the GST admin or branches).
+  const superAdmin = isAdmin && !gstOnly;
   const [pickedRange, setRange] = useState(PRESETS.today());
   // Branch users can only ever see today's bills; past days are head office only.
   const range = history ? pickedRange : PRESETS.today();
@@ -38,7 +40,7 @@ export default function Transactions() {
   const saleRows = useMemo(
     () =>
       inScope(d.sales, branchId)
-        .filter((x) => ['pending', 'approved', 'rejected'].includes(x.status))
+        .filter((x) => ['pending', 'approved', 'rejected'].includes(x.status) && (!gstOnly || x.gstWithheld))
         .map((x) => ({
           id: x.id,
           kind: 'sale',
@@ -51,19 +53,21 @@ export default function Transactions() {
           grossWeight: x.totals?.gross ?? 0,
           netWeight: x.totals?.net ?? 0,
           amount: x.totals?.payable ?? 0,
+          marginAmount: x.totals?.margin ?? 0,
+          calculatedAmount: x.totals?.calculated ?? 0,
           payoutMode: x.payoutMode,
           cashAmount: 0,
           accountAmount: 0,
           status: x.status,
           decisionNote: x.decisionNote,
         })),
-    [d.sales, branchId],
+    [d.sales, branchId, gstOnly],
   );
 
   const rows = useMemo(() => {
     const [from, to] = range;
     const term = q.trim().toLowerCase();
-    return [...saleRows, ...inScope(d.transactions, branchId)].filter((t) => {
+    return [...saleRows, ...billsFor(inScope(d.transactions, branchId), gstOnly)].filter((t) => {
       const day = dayjs(t.createdAt).format('YYYY-MM-DD');
       if (from && day < from) return false;
       if (to && day > to) return false;
@@ -75,7 +79,7 @@ export default function Transactions() {
       }
       return true;
     });
-  }, [saleRows, d.transactions, branchId, range, type, status, q, customerById]);
+  }, [saleRows, d.transactions, branchId, range, type, status, q, customerById, gstOnly]);
 
   const paid = rows.filter((t) => t.status === 'paid');
   const sum = (f) => paid.reduce((s, t) => s + f(t), 0);
@@ -202,6 +206,24 @@ export default function Transactions() {
               { key: 'type', header: 'Type', render: (t) => <Badge color={t.type === 'gold_in_hand' ? 'teal' : 'indigo'}>{TXN_TYPES[t.type]}</Badge> },
               { key: 'net', header: 'Net wt', align: 'right', sort: (t) => t.netWeight, render: (t) => <span className="num">{grams(t.netWeight)}</span> },
               { key: 'amount', header: 'Amount', align: 'right', sort: (t) => t.amount, render: (t) => <Text size="sm" fw={600} className="num" td={t.status === 'cancelled' ? 'line-through' : undefined}>{inr(t.amount)}</Text> },
+              {
+                key: 'margin',
+                header: 'Margin',
+                align: 'right',
+                hidden: !superAdmin,
+                sort: (t) => t.marginAmount ?? 0,
+                render: (t) => {
+                  const m = Number(t.marginAmount) || 0;
+                  const base = Number(t.calculatedAmount) || 0;
+                  if (!m) return <Text size="sm" c="dimmed">—</Text>;
+                  return (
+                    <Text size="sm" className="num" c="orange.8">
+                      {inr(m)}
+                      {base > 0 && <Text span size="xs" c="dimmed"> ({((m / base) * 100).toFixed(1)}%)</Text>}
+                    </Text>
+                  );
+                },
+              },
               { key: 'mode', header: 'Payout', render: (t) => <Text size="sm">{payoutLabel(t.payoutMode)}</Text> },
               {
                 key: 'status',

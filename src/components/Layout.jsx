@@ -9,13 +9,14 @@ import { Spotlight, spotlight } from '@mantine/spotlight';
 import {
   IconBell, IconBuildingStore, IconCalendarCheck, IconCash, IconChevronDown, IconFileInvoice, IconFilter,
   IconKey, IconLayoutDashboard, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLifebuoy, IconLogout, IconMail, IconMessageQuestion, IconMoon,
-  IconReceipt2, IconRefresh, IconSearch, IconSettings, IconSun, IconUserPlus, IconUsers, IconUsersGroup,
-  IconChecklist,
+  IconReceipt2, IconRefresh, IconSearch, IconSun, IconUserPlus, IconUsers, IconUsersGroup,
+  IconChecklist, IconCoins, IconBuildingWarehouse, IconFileDollar, IconCashRegister, IconBan, IconChartBar, IconHistory,
+  IconDiamond, IconBuildingBank, IconMenu2,
 } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
 import { useData, useStorageSync } from '../data/hooks';
-import { isToday, isTodayCustomer } from '../data/selectors';
-import { BRAND, ROLE_LABEL } from '../config';
+import { billsFor, isToday, isTodayCustomer } from '../data/selectors';
+import { BRAND, ROLE_LABEL, roleOf } from '../config';
 import { initials } from '../lib/format';
 import { useAlerts } from './useAlerts';
 import { ChangePasswordModal } from './ChangePasswordModal';
@@ -23,7 +24,55 @@ import { Logo } from './Logo';
 import { GoldRates } from './GoldRates';
 
 function navSections(can, counts) {
-  const headOffice = can('history.view'); // super admin only
+  const headOffice = can('branches.manage'); // super admin and admin
+  if (headOffice) {
+    return [
+      {
+        label: 'Operations',
+        items: [
+          { to: '/', label: 'Dashboard', icon: IconLayoutDashboard, exact: true },
+          { to: '/admin/approvals', label: 'Approvals', icon: IconChecklist, badge: counts.pendingSales, badgeColor: 'orange' },
+          { to: '/settings', label: 'Gold rate', icon: IconCoins },
+          { to: '/inventory', label: 'Gold inventory', icon: IconBuildingWarehouse },
+          { to: '/renewals', label: 'Renewals', icon: IconRefresh, badge: counts.pendingRenewals },
+          { to: '/recovery', label: 'Recovery', icon: IconLifebuoy, badge: counts.openRecovery, badgeColor: 'red' },
+          { to: '/funds', label: 'Funds', icon: IconCash },
+        ],
+      },
+      {
+        label: 'CRM',
+        items: [
+          { to: '/customers', label: 'Customers', icon: IconUsers },
+          { to: '/leads', label: 'Leads', icon: IconFilter },
+          { to: '/transactions', label: 'Transactions', icon: IconReceipt2 },
+          { to: '/bills', label: 'Bills', icon: IconFileDollar },
+          { to: '/cash-register', label: 'Cash register', icon: IconCashRegister },
+          { to: '/blacklist', label: 'Blacklist', icon: IconBan },
+        ],
+      },
+      {
+        label: 'Management',
+        items: [
+          { to: '/admin/branches', label: 'Branches', icon: IconBuildingStore },
+          { to: '/admin/users', label: 'Users', icon: IconUsersGroup },
+          { to: '/reports', label: 'Reports', icon: IconChartBar },
+          { to: '/audit', label: 'Audit log', icon: IconHistory },
+          { to: '/ornaments', label: 'Ornament master', icon: IconDiamond },
+          { to: '/company', label: 'Company settings', icon: IconBuildingBank },
+        ],
+      },
+      {
+        label: 'Workspace',
+        items: [
+          { to: '/walk-in', label: 'New walk-in', icon: IconUserPlus },
+          { to: '/estimates', label: 'Estimates', icon: IconFileInvoice },
+          { to: '/enquiries', label: 'Enquiries', icon: IconMessageQuestion, badge: counts.followUps },
+          { to: '/attendance', label: 'Attendance', icon: IconCalendarCheck },
+          { to: '/mailbox', label: 'Mailbox', icon: IconMail, badge: counts.unread },
+        ],
+      },
+    ];
+  }
   return [
     {
       label: 'Overview',
@@ -34,37 +83,53 @@ function navSections(can, counts) {
       items: [
         { to: '/walk-in', label: 'New walk-in', icon: IconUserPlus },
         { to: '/estimates', label: 'Estimates', icon: IconFileInvoice },
+        { to: '/enquiries', label: 'Enquiries', icon: IconMessageQuestion, badge: counts.followUps },
         { to: '/transactions', label: 'Transactions', icon: IconReceipt2 },
         { to: '/customers', label: 'Customers', icon: IconUsers },
-      ],
-    },
-    headOffice && {
-      label: 'Follow-ups',
-      items: [
-        { to: '/leads', label: 'Leads', icon: IconFilter },
-        { to: '/enquiries', label: 'Enquiries', icon: IconMessageQuestion, badge: counts.followUps },
-        { to: '/renewals', label: 'Renewals', icon: IconRefresh, badge: can('renewal.decide') ? counts.pendingRenewals : 0 },
-        { to: '/recovery', label: 'Recovery', icon: IconLifebuoy, badge: counts.openRecovery, badgeColor: 'red' },
       ],
     },
     {
       label: 'Branch',
       items: [
-        headOffice && { to: '/funds', label: 'Funds', icon: IconCash },
         { to: '/attendance', label: 'Attendance', icon: IconCalendarCheck },
         { to: '/mailbox', label: 'Mailbox', icon: IconMail, badge: counts.unread },
-      ].filter(Boolean),
-    },
-    can('branches.manage') && {
-      label: 'Administration',
-      items: [
-        { to: '/admin/approvals', label: 'Approvals', icon: IconChecklist, badge: counts.pendingSales, badgeColor: 'orange' },
-        { to: '/admin/branches', label: 'Branches', icon: IconBuildingStore },
-        { to: '/admin/users', label: 'Users', icon: IconUsersGroup },
-        { to: '/settings', label: 'Rates & settings', icon: IconSettings },
       ],
     },
-  ].filter(Boolean);
+  ];
+}
+
+/** Phones: the four most used pages one tap away, plus the full menu. */
+function BottomNav({ can, counts, onMenu, isActive }) {
+  const headOffice = can('branches.manage');
+  const items = headOffice
+    ? [
+        { to: '/', label: 'Home', icon: IconLayoutDashboard, exact: true },
+        { to: '/admin/approvals', label: 'Approvals', icon: IconChecklist, badge: counts.pendingSales },
+        { to: '/bills', label: 'Bills', icon: IconFileDollar },
+        { to: '/customers', label: 'Customers', icon: IconUsers },
+      ]
+    : [
+        { to: '/', label: 'Home', icon: IconLayoutDashboard, exact: true },
+        { to: '/walk-in', label: 'Walk-in', icon: IconUserPlus },
+        { to: '/transactions', label: 'Bills', icon: IconReceipt2 },
+        { to: '/customers', label: 'Customers', icon: IconUsers },
+      ];
+  return (
+    <nav className="bottom-nav" aria-label="Quick navigation">
+      {items.map((item) => (
+        <UnstyledButton key={item.to} component={Link} to={item.to} className="bottom-nav-item" data-active={isActive(item) || undefined}>
+          <Indicator disabled={!item.badge} label={item.badge} size={16} color="orange" offset={2}>
+            <item.icon size={22} stroke={1.7} />
+          </Indicator>
+          <span>{item.label}</span>
+        </UnstyledButton>
+      ))}
+      <UnstyledButton className="bottom-nav-item" onClick={onMenu}>
+        <IconMenu2 size={22} stroke={1.7} />
+        <span>Menu</span>
+      </UnstyledButton>
+    </nav>
+  );
 }
 
 function Clock() {
@@ -113,13 +178,16 @@ function BranchSwitcher() {
 
 function SearchSpotlight() {
   const navigate = useNavigate();
-  const { branchId, can } = useAuth();
+  const { branchId, can, gstOnly } = useAuth();
   const history = can('history.view');
   const data = useData('customers', 'transactions', 'estimates');
   // Branch users can only search today's customers, bills and estimates.
-  const customers = history ? data.customers : data.customers.filter(isTodayCustomer);
-  const transactions = history ? data.transactions : data.transactions.filter((t) => isToday(t.createdAt));
-  const estimates = history ? data.estimates : data.estimates.filter((e) => isToday(e.createdAt));
+  // The GST admin only finds GST bills and the customers who have one.
+  const gstBills = billsFor(data.transactions, gstOnly);
+  const gstCustomerIds = new Set(gstBills.map((t) => t.customerId));
+  const customers = gstOnly ? data.customers.filter((c) => gstCustomerIds.has(c.id)) : history ? data.customers : data.customers.filter(isTodayCustomer);
+  const transactions = history ? gstBills : data.transactions.filter((t) => isToday(t.createdAt));
+  const estimates = gstOnly ? [] : history ? data.estimates : data.estimates.filter((e) => isToday(e.createdAt));
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
 
@@ -260,7 +328,7 @@ export function Layout() {
                         {user.name}
                       </Text>
                       <Text size="xs" c="dimmed">
-                        {ROLE_LABEL[user.role]}
+                        {ROLE_LABEL[roleOf(user)]}
                       </Text>
                     </Box>
                     <IconChevronDown size={14} />
@@ -363,6 +431,7 @@ export function Layout() {
         </Box>
       </AppShell.Main>
 
+      <BottomNav can={can} counts={counts} onMenu={toggle} isActive={isActive} />
       <SearchSpotlight />
       {isAdmin && <ChangePasswordModal opened={pwdOpen} onClose={pwd.close} />}
     </AppShell>

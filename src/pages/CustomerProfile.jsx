@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  ActionIcon, Anchor, Avatar, Badge, Button, Card, Divider, Grid, Group, Menu, Modal, Select, SegmentedControl, SimpleGrid,
+  ActionIcon, Alert, Anchor, Avatar, Badge, Button, Card, Divider, Grid, Group, Menu, Modal, Select, SegmentedControl, SimpleGrid,
   Stack, Tabs, Text, TextInput, Title, Tooltip,
 } from '@mantine/core';
 import { useForm } from '@mantine/form';
@@ -9,16 +9,17 @@ import { modals } from '@mantine/modals';
 import {
   IconBuildingBank, IconBuildingStore, IconDots, IconEdit, IconFileInvoice, IconId, IconMapPin, IconMessageQuestion,
   IconLock, IconPhone, IconPrinter, IconReceipt2, IconRefresh, IconUser, IconUserCheck, IconUserOff, IconUsers, IconWalk,
+  IconBan, IconShieldCheck,
 } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
 import { useAction, useData } from '../data/hooks';
-import { setCustomerStatus, updateCustomer } from '../data/services';
-import { isToday, isTodayCustomer, kycComplete } from '../data/selectors';
+import { blacklistCustomer, removeFromBlacklist, setCustomerStatus, updateCustomer } from '../data/services';
+import { isGstBill, isToday, isTodayCustomer, kycComplete } from '../data/selectors';
 import { fmtDate, fmtDateTime, grams, initials, inr, maskAccount } from '../lib/format';
 import { digits, isGstin, isIfsc, isMobile, isPan } from '../lib/validators';
 import { ESTIMATE_STATUS, ID_TYPES, LEAD_SOURCES, PAYOUT_MODES, RELATIONS, RENEWAL_STATUS, TXN_TYPES, idTypeLabel, payoutLabel } from '../config';
 import { DataTable } from '../components/DataTable';
-import { Empty, InfoRow, PageHeader, SectionCard, StatCard, StatusBadge } from '../components/ui';
+import { Empty, FormModal, InfoRow, PageHeader, SectionCard, StatCard, StatusBadge } from '../components/ui';
 
 function EditCustomerModal({ customer, opened, onClose }) {
   const { user } = useAuth();
@@ -131,22 +132,27 @@ function EditCustomerModal({ customer, opened, onClose }) {
 export default function CustomerProfile() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user, can } = useAuth();
+  const { user, can, gstOnly } = useAuth();
   const history = can('history.view');
   // Branch users only see today's activity; full history is head office only.
   const visible = (row) => history || isToday(row.createdAt);
   const d = useData('customers', 'transactions', 'estimates', 'visits', 'enquiries', 'renewals', 'branches');
   const toggle = useAction(setCustomerStatus, { success: (c) => `${c.name} is now ${c.status}` });
+  const block = useAction(blacklistCustomer, { success: (c) => `${c.name} has been blacklisted` });
+  const unblock = useAction(removeFromBlacklist, { success: (c) => `${c.name} removed from the blacklist` });
+  const [blacklisting, setBlacklisting] = useState(false);
+  const [reason, setReason] = useState('');
   const [editing, setEditing] = useState(false);
 
   const c = d.customers.find((x) => x.id === id);
   const branchById = useMemo(() => Object.fromEntries(d.branches.map((b) => [b.id, b])), [d.branches]);
-  const txns = d.transactions.filter((t) => t.customerId === id && visible(t));
+  // The GST admin sees the customer's GST bills only, nothing else.
+  const txns = d.transactions.filter((t) => t.customerId === id && visible(t) && (!gstOnly || isGstBill(t)));
   const paid = txns.filter((t) => t.status === 'paid');
-  const ests = d.estimates.filter((e) => e.customerId === id && visible(e));
-  const visits = d.visits.filter((v) => v.customerId === id && visible(v));
-  const enquiries = d.enquiries.filter((e) => e.customerId === id && visible(e));
-  const renewals = d.renewals.filter((r) => r.customerId === id && visible(r));
+  const ests = gstOnly ? [] : d.estimates.filter((e) => e.customerId === id && visible(e));
+  const visits = gstOnly ? [] : d.visits.filter((v) => v.customerId === id && visible(v));
+  const enquiries = gstOnly ? [] : d.enquiries.filter((e) => e.customerId === id && visible(e));
+  const renewals = gstOnly ? [] : d.renewals.filter((r) => r.customerId === id && visible(r));
 
   if (d.loading) return null;
   if (!c) {
@@ -156,7 +162,7 @@ export default function CustomerProfile() {
       </Empty>
     );
   }
-  if (!history && !isTodayCustomer(c)) {
+  if ((!history && !isTodayCustomer(c)) || (gstOnly && !txns.length)) {
     return (
       <Empty
         icon={IconLock}
@@ -187,6 +193,7 @@ export default function CustomerProfile() {
                   <Title order={3}>{c.name}</Title>
                   <Badge color={c.status === 'active' ? 'green' : 'gray'}>{c.status === 'active' ? 'Active' : 'Inactive'}</Badge>
                   {kycComplete(c) ? <Badge color="green" variant="outline">KYC complete</Badge> : <Badge color="orange" variant="outline">KYC pending</Badge>}
+                  {c.blacklisted && <Badge color="red" variant="filled" leftSection={<IconBan size={12} />}>Blacklisted</Badge>}
                 </Group>
                 <Text size="sm" c="dimmed" className="mono" mt={2}>{c.code}</Text>
                 <Group gap="lg" mt="xs" wrap="wrap">
@@ -223,6 +230,28 @@ export default function CustomerProfile() {
                   <Menu.Item leftSection={<IconEdit size={16} />} onClick={() => setEditing(true)}>
                     Edit details
                   </Menu.Item>
+                  {can('branches.manage') &&
+                    (c.blacklisted ? (
+                      <Menu.Item
+                        color="green"
+                        leftSection={<IconShieldCheck size={16} />}
+                        onClick={() =>
+                          modals.openConfirmModal({
+                            title: 'Remove from blacklist?',
+                            children: <Text size="sm">{c.name} will be able to sell gold again.</Text>,
+                            labels: { confirm: 'Remove', cancel: 'Cancel' },
+                            confirmProps: { color: 'green' },
+                            onConfirm: () => unblock.run(c.id, user),
+                          })
+                        }
+                      >
+                        Remove from blacklist
+                      </Menu.Item>
+                    ) : (
+                      <Menu.Item color="red" leftSection={<IconBan size={16} />} onClick={() => { setReason(''); setBlacklisting(true); }}>
+                        Blacklist customer
+                      </Menu.Item>
+                    ))}
                   {can('customer.status') && (
                     <Menu.Item
                       color={c.status === 'active' ? 'red' : 'green'}
@@ -250,6 +279,12 @@ export default function CustomerProfile() {
               </Menu>
             </Group>
           </Group>
+          {c.blacklisted && (
+            <Alert color="red" icon={<IconBan size={18} />} mt="md" title="Blacklisted customer">
+              {c.blacklistReason || 'No reason given.'}
+              {c.blacklistedAt && <Text size="xs" c="dimmed" mt={4}>Since {fmtDateTime(c.blacklistedAt)}. Sales and estimates are blocked.</Text>}
+            </Alert>
+          )}
         </Card>
 
         <SimpleGrid cols={{ base: 2, md: 4 }}>
@@ -423,6 +458,25 @@ export default function CustomerProfile() {
       </Stack>
 
       {editing && <EditCustomerModal customer={c} opened onClose={() => setEditing(false)} />}
+      <FormModal opened={blacklisting} onClose={() => setBlacklisting(false)} title={`Blacklist ${c.name}`} size="md">
+        <Stack>
+          <Text size="sm" c="dimmed">A blacklisted customer cannot sell gold or get an estimate at any branch until head office removes them.</Text>
+          <TextInput label="Reason" withAsterisk placeholder="e.g. fake gold, ID mismatch" value={reason} onChange={(e) => setReason(e.currentTarget.value)} data-autofocus />
+          <Group justify="flex-end" grow>
+            <Button variant="default" onClick={() => setBlacklisting(false)}>Cancel</Button>
+            <Button
+              color="red"
+              disabled={!reason.trim()}
+              loading={block.loading}
+              onClick={async () => {
+                if (await block.run(c.id, reason.trim(), user)) setBlacklisting(false);
+              }}
+            >
+              Blacklist
+            </Button>
+          </Group>
+        </Stack>
+      </FormModal>
     </>
   );
 }

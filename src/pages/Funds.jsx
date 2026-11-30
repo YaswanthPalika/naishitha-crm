@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import dayjs from 'dayjs';
-import { Alert, Badge, Button, Card, Grid, Group, Modal, NumberInput, Select, SimpleGrid, Stack, Table, Text, TextInput } from '@mantine/core';
+import { Alert, Badge, Button, Card, Group, NumberInput, Select, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
 import { DatePickerInput } from '@mantine/dates';
 import {
   IconArrowDownLeft, IconArrowUpRight, IconBuildingStore, IconCalendar, IconCash, IconLock, IconLockOpen, IconPlus, IconReceipt, IconWallet,
@@ -13,7 +13,7 @@ import { fmtDate, fmtDateTime, fmtTime, inr, todayKey } from '../lib/format';
 import { CASH_CATEGORIES } from '../config';
 import { BranchSelect } from '../components/pickers';
 import { DataTable } from '../components/DataTable';
-import { Empty, PageHeader, SectionCard, StatCard } from '../components/ui';
+import { Empty, FormModal, PageHeader, SectionCard, StatCard } from '../components/ui';
 
 const manualCategories = Object.entries(CASH_CATEGORIES)
   .filter(([, c]) => c.manual)
@@ -24,39 +24,26 @@ function AllBranchesOverview({ onPick }) {
   const today = todayKey();
   return (
     <SectionCard title="Today's registers" icon={IconBuildingStore} padding={0}>
-      <Table.ScrollContainer minWidth={700}>
-        <Table>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Branch</Table.Th>
-              <Table.Th>Status</Table.Th>
-              <Table.Th ta="right">Opening</Table.Th>
-              <Table.Th ta="right">In</Table.Th>
-              <Table.Th ta="right">Out</Table.Th>
-              <Table.Th ta="right">Balance</Table.Th>
-              <Table.Th />
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {d.branches.filter((b) => b.active).map((b) => {
-              const s = registerSummary(d.registers, d.cash, b.id, today);
-              return (
-                <Table.Tr key={b.id}>
-                  <Table.Td fw={500}>{b.name}</Table.Td>
-                  <Table.Td>{!s.register ? <Badge color="orange">Not opened</Badge> : s.register.closedAt ? <Badge color="gray">Closed</Badge> : <Badge color="green">Open</Badge>}</Table.Td>
-                  <Table.Td ta="right" className="num">{inr(s.opening)}</Table.Td>
-                  <Table.Td ta="right" className="num" c="green.7">{inr(s.cashIn)}</Table.Td>
-                  <Table.Td ta="right" className="num" c="red.7">{inr(s.cashOut)}</Table.Td>
-                  <Table.Td ta="right" className="num" fw={600}>{inr(s.balance)}</Table.Td>
-                  <Table.Td ta="right">
-                    <Button size="xs" variant="light" onClick={() => onPick(b.id)}>Open</Button>
-                  </Table.Td>
-                </Table.Tr>
-              );
-            })}
-          </Table.Tbody>
-        </Table>
-      </Table.ScrollContainer>
+      <DataTable
+        loading={d.loading}
+        rows={d.branches.filter((b) => b.active).map((b) => ({ ...b, s: registerSummary(d.registers, d.cash, b.id, today) }))}
+        minWidth={700}
+        onRowClick={(b) => onPick(b.id)}
+        columns={[
+          { key: 'name', header: 'Branch', mobile: 'title', render: (b) => <Text fw={500} size="sm">{b.name}</Text> },
+          {
+            key: 'status',
+            header: 'Status',
+            mobile: 'badge',
+            render: (b) => (!b.s.register ? <Badge color="orange">Not opened</Badge> : b.s.register.closedAt ? <Badge color="gray">Closed</Badge> : <Badge color="green">Open</Badge>),
+          },
+          { key: 'opening', header: 'Opening', align: 'right', render: (b) => <span className="num">{inr(b.s.opening)}</span> },
+          { key: 'in', header: 'In', align: 'right', render: (b) => <Text span size="sm" c="green.7" className="num">{inr(b.s.cashIn)}</Text> },
+          { key: 'out', header: 'Out', align: 'right', render: (b) => <Text span size="sm" c="red.7" className="num">{inr(b.s.cashOut)}</Text> },
+          { key: 'balance', header: 'Balance', align: 'right', render: (b) => <Text span size="sm" fw={600} className="num">{inr(b.s.balance)}</Text> },
+          { key: 'go', header: '', align: 'right', render: (b) => <Button size="xs" variant="light" onClick={(e) => { e.stopPropagation(); onPick(b.id); }}>Manage</Button> },
+        ]}
+      />
     </SectionCard>
   );
 }
@@ -79,6 +66,8 @@ export default function Funds() {
   const [notes, setNotes] = useState('');
   const [entry, setEntry] = useState({ category: null, amount: '', note: '' });
   const [closing, setClosing] = useState(false);
+  const [openingModal, setOpeningModal] = useState(false);
+  const [entryModal, setEntryModal] = useState(false);
   const [counted, setCounted] = useState('');
 
   const s = branchId ? registerSummary(d.registers, d.cash, branchId, day) : null;
@@ -86,6 +75,7 @@ export default function Funds() {
   const userById = useMemo(() => Object.fromEntries(d.users.map((u) => [u.id, u])), [d.users]);
   const branch = d.branches.find((b) => b.id === branchId);
   const manage = can('funds.manage');
+  const registerOpen = !!s?.register && !s.register.closedAt && isTodayView;
 
   return (
     <>
@@ -94,9 +84,24 @@ export default function Funds() {
         subtitle={branch ? `${branch.name} branch cash register` : 'Branch cash registers'}
         actions={
           branchId && (
-            <Group gap="xs">
+            <Group gap="xs" wrap="wrap">
+              {manage && !s.register && isTodayView && (
+                <Button leftSection={<IconLockOpen size={16} />} onClick={() => { setOpening(null); setNotes(''); setOpeningModal(true); }}>
+                  Open register
+                </Button>
+              )}
+              {manage && registerOpen && (
+                <>
+                  <Button leftSection={<IconPlus size={16} />} onClick={() => { setEntry({ category: null, amount: '', note: '' }); setEntryModal(true); }}>
+                    Add entry
+                  </Button>
+                  <Button variant="default" color="red" leftSection={<IconLock size={16} />} onClick={() => { setCounted(''); setClosing(true); }}>
+                    Close register
+                  </Button>
+                </>
+              )}
               {!scopeBranch && <Button variant="default" onClick={() => setPicked(null)}>All branches</Button>}
-              {history && <DatePickerInput value={day} onChange={(v) => setDay(v ?? todayKey())} maxDate={todayKey()} valueFormat="DD MMM YYYY" leftSection={<IconCalendar size={16} />} w={180} />}
+              {history && <DatePickerInput value={day} onChange={(v) => setDay(v ?? todayKey())} maxDate={todayKey()} valueFormat="DD MMM YYYY" leftSection={<IconCalendar size={16} />} w={170} aria-label="Day" />}
             </Group>
           )
         }
@@ -125,73 +130,21 @@ export default function Funds() {
           </SimpleGrid>
 
           {!s.register && isTodayView && (
-            <SectionCard title={`Open today's register · ${fmtDate(day)}`} icon={IconLockOpen}>
+            <Alert color="orange" icon={<IconLockOpen size={18} />} title={`Today's register is not open · ${fmtDate(day)}`}>
               {manage ? (
-                <Grid align="flex-end">
-                  <Grid.Col span={{ base: 12, sm: 4 }}>
-                    <NumberInput
-                      label="Opening cash"
-                      prefix="₹ "
-                      min={0}
-                      decimalScale={2}
-                      value={opening ?? suggestedOpening}
-                      onChange={setOpening}
-                      description={suggestedOpening ? `Last closing: ${inr(suggestedOpening)}` : 'Count the cash in the locker'}
-                    />
-                  </Grid.Col>
-                  <Grid.Col span={{ base: 12, sm: 5 }}>
-                    <TextInput label="Notes" placeholder="Optional" value={notes} onChange={(e) => setNotes(e.currentTarget.value)} />
-                  </Grid.Col>
-                  <Grid.Col span={{ base: 12, sm: 3 }}>
-                    <Button fullWidth leftSection={<IconLockOpen size={16} />} loading={open.loading} onClick={() => open.run(branchId, Number(opening ?? suggestedOpening), notes, user)}>
-                      Open register
-                    </Button>
-                  </Grid.Col>
-                </Grid>
+                <Group justify="space-between" gap="sm">
+                  <Text size="sm">Open it with the cash in the locker before any cash payout.</Text>
+                  <Button size="xs" leftSection={<IconLockOpen size={14} />} onClick={() => { setOpening(null); setNotes(''); setOpeningModal(true); }}>
+                    Open register
+                  </Button>
+                </Group>
               ) : (
-                <Text size="sm" c="dimmed">The branch manager needs to open today's register before cash payouts can be made.</Text>
+                <Text size="sm">The branch manager needs to open today's register before cash payouts can be made.</Text>
               )}
-            </SectionCard>
+            </Alert>
           )}
 
           {!s.register && !isTodayView && <Alert color="gray">No register was opened on {fmtDate(day)}.</Alert>}
-
-          {s.register && !s.register.closedAt && isTodayView && manage && (
-            <SectionCard
-              title="Add entry"
-              icon={IconPlus}
-              actions={
-                <Button size="xs" variant="default" color="red" leftSection={<IconLock size={14} />} onClick={() => { setCounted(''); setClosing(true); }}>
-                  Close register
-                </Button>
-              }
-            >
-              <Grid align="flex-end">
-                <Grid.Col span={{ base: 12, sm: 4 }}>
-                  <Select label="Category" placeholder="Select" data={manualCategories} value={entry.category} onChange={(v) => setEntry({ ...entry, category: v })} />
-                </Grid.Col>
-                <Grid.Col span={{ base: 12, sm: 3 }}>
-                  <NumberInput label="Amount" prefix="₹ " min={0} decimalScale={2} value={entry.amount} onChange={(v) => setEntry({ ...entry, amount: v })} />
-                </Grid.Col>
-                <Grid.Col span={{ base: 12, sm: 3 }}>
-                  <TextInput label="Note" placeholder="What is it for?" value={entry.note} onChange={(e) => setEntry({ ...entry, note: e.currentTarget.value })} />
-                </Grid.Col>
-                <Grid.Col span={{ base: 12, sm: 2 }}>
-                  <Button
-                    fullWidth
-                    loading={add.loading}
-                    disabled={!entry.category || !(Number(entry.amount) > 0) || !entry.note.trim()}
-                    onClick={async () => {
-                      if (await add.run({ branchId, category: entry.category, amount: Number(entry.amount), note: entry.note }, user)) setEntry({ category: null, amount: '', note: '' });
-                    }}
-                  >
-                    Add
-                  </Button>
-                </Grid.Col>
-              </Grid>
-              <Text size="xs" c="dimmed" mt="xs">Payouts, renewals and recoveries are recorded automatically.</Text>
-            </SectionCard>
-          )}
 
           {s.register?.closedAt && (
             <Alert color="gray" icon={<IconLock size={18} />}>
@@ -206,8 +159,8 @@ export default function Funds() {
               minWidth={760}
               empty={<Empty icon={IconReceipt} title="No entries" description={s.register ? 'Nothing recorded yet.' : undefined} />}
               columns={[
+                { key: 'category', header: 'Category', mobile: 'title', render: (e) => <Badge color={e.kind === 'in' ? 'green' : 'red'} variant="light">{CASH_CATEGORIES[e.category]?.label ?? e.category}</Badge> },
                 { key: 'time', header: 'Time', render: (e) => fmtTime(e.createdAt) },
-                { key: 'category', header: 'Category', render: (e) => <Badge color={e.kind === 'in' ? 'green' : 'red'} variant="light">{CASH_CATEGORIES[e.category]?.label ?? e.category}</Badge> },
                 { key: 'ref', header: 'Reference', render: (e) => <Text size="sm" className="mono">{e.ref || '—'}</Text> },
                 { key: 'note', header: 'Note', render: (e) => e.note },
                 { key: 'by', header: 'By', render: (e) => userById[e.createdBy]?.name ?? '—' },
@@ -219,7 +172,56 @@ export default function Funds() {
         </Stack>
       )}
 
-      <Modal opened={closing} onClose={() => setClosing(false)} title="Close today's register">
+      <FormModal opened={openingModal} onClose={() => setOpeningModal(false)} title={`Open today's register${branch ? ` · ${branch.name}` : ''}`} size="md">
+        <Stack>
+          <NumberInput
+            label="Opening cash"
+            prefix="₹ "
+            min={0}
+            decimalScale={2}
+            value={opening ?? suggestedOpening}
+            onChange={setOpening}
+            description={suggestedOpening ? `Last closing: ${inr(suggestedOpening)}` : 'Count the cash in the locker'}
+            data-autofocus
+          />
+          <TextInput label="Notes" placeholder="Optional" value={notes} onChange={(e) => setNotes(e.currentTarget.value)} />
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setOpeningModal(false)}>Cancel</Button>
+            <Button
+              leftSection={<IconLockOpen size={16} />}
+              loading={open.loading}
+              onClick={async () => {
+                if (await open.run(branchId, Number(opening ?? suggestedOpening), notes, user)) setOpeningModal(false);
+              }}
+            >
+              Open register
+            </Button>
+          </Group>
+        </Stack>
+      </FormModal>
+
+      <FormModal opened={entryModal} onClose={() => setEntryModal(false)} title="Add cash entry" size="md">
+        <Stack>
+          <Select label="Category" placeholder="Select" data={manualCategories} value={entry.category} onChange={(v) => setEntry({ ...entry, category: v })} withAsterisk comboboxProps={{ withinPortal: true }} />
+          <NumberInput label="Amount" prefix="₹ " min={0} decimalScale={2} value={entry.amount} onChange={(v) => setEntry({ ...entry, amount: v })} withAsterisk />
+          <TextInput label="Note" placeholder="What is it for?" value={entry.note} onChange={(e) => setEntry({ ...entry, note: e.currentTarget.value })} withAsterisk />
+          <Text size="xs" c="dimmed">Payouts, renewals and recoveries are recorded automatically.</Text>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setEntryModal(false)}>Cancel</Button>
+            <Button
+              loading={add.loading}
+              disabled={!entry.category || !(Number(entry.amount) > 0) || !entry.note.trim()}
+              onClick={async () => {
+                if (await add.run({ branchId, category: entry.category, amount: Number(entry.amount), note: entry.note }, user)) setEntryModal(false);
+              }}
+            >
+              Add entry
+            </Button>
+          </Group>
+        </Stack>
+      </FormModal>
+
+      <FormModal opened={closing} onClose={() => setClosing(false)} title="Close today's register" size="md">
         {s && (
           <Stack>
             <Text size="sm">
@@ -240,7 +242,7 @@ export default function Funds() {
             </Group>
           </Stack>
         )}
-      </Modal>
+      </FormModal>
     </>
   );
 }

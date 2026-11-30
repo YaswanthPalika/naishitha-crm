@@ -35,6 +35,12 @@ export const isToday = (iso) => Boolean(iso) && dayjs(iso).isSame(dayjs(), 'day'
 /** A customer counts as "today's" if they registered or visited today. */
 export const isTodayCustomer = (c) => Boolean(c) && (isToday(c.createdAt) || isToday(c.lastVisitAt));
 
+/** A bill counts as a GST bill when GST was withheld on it. */
+export const isGstBill = (t) => (Number(t?.gstAmount) || 0) > 0;
+
+/** Bills a user may see: the GST admin sees GST bills only, everyone else sees them all. */
+export const billsFor = (rows, gstOnly) => (gstOnly ? rows.filter(isGstBill) : rows);
+
 export function inScope(rows, branchId) {
   return branchId ? rows.filter((r) => r.branchId === branchId) : rows;
 }

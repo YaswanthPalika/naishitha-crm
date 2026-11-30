@@ -4,13 +4,13 @@ import { Avatar, Badge, Button, Card, Group, SegmentedControl, Text, TextInput, 
 import { IconDownload, IconSearch, IconUserPlus, IconUsers, IconWalk } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
 import { useData } from '../data/hooks';
-import { inScope, isToday, isTodayCustomer, kycComplete } from '../data/selectors';
+import { inScope, isGstBill, isToday, isTodayCustomer, kycComplete } from '../data/selectors';
 import { downloadCsv, fmtDate, fmtDateTime, initials, inr } from '../lib/format';
 import { DataTable } from '../components/DataTable';
 import { Empty, PageHeader, SectionCard } from '../components/ui';
 
 export default function Customers() {
-  const { branchId, can } = useAuth();
+  const { branchId, can, gstOnly } = useAuth();
   const history = can('history.view');
   const navigate = useNavigate();
   const d = useData('customers', 'transactions', 'branches');
@@ -22,23 +22,25 @@ export default function Customers() {
     for (const t of d.transactions) {
       if (t.status !== 'paid') continue;
       if (!history && !isToday(t.createdAt)) continue; // branch users: today's bills only
+      if (gstOnly && !isGstBill(t)) continue; // GST admin: GST bills only
       m[t.customerId] ??= { count: 0, amount: 0 };
       m[t.customerId].count += 1;
       m[t.customerId].amount += t.amount;
     }
     return m;
-  }, [d.transactions, history]);
+  }, [d.transactions, history, gstOnly]);
   const branchById = useMemo(() => Object.fromEntries(d.branches.map((b) => [b.id, b])), [d.branches]);
 
   const rows = useMemo(() => {
     const term = q.trim().toLowerCase();
     return inScope(d.customers, branchId).filter((c) => {
       if (!history && !isTodayCustomer(c)) return false;
+      if (gstOnly && !stats[c.id]) return false; // GST admin: customers with a GST bill only
       if (status !== 'all' && c.status !== status) return false;
       if (!term) return true;
       return [c.name, c.mobile, c.altMobile, c.code, c.city, c.area].some((v) => v?.toLowerCase().includes(term));
     });
-  }, [d.customers, branchId, q, status, history]);
+  }, [d.customers, branchId, q, status, history, gstOnly, stats]);
 
   const exportCsv = () =>
     downloadCsv('customers.csv', [
@@ -79,7 +81,7 @@ export default function Customers() {
             leftSection={<IconSearch size={16} />}
             value={q}
             onChange={(e) => setQ(e.currentTarget.value)}
-            style={{ flex: 1, minWidth: 240 }}
+            style={{ flex: 1, minWidth: 200 }}
           />
           <SegmentedControl
             value={status}
@@ -106,19 +108,23 @@ export default function Customers() {
             {
               key: 'name',
               header: 'Customer',
+              mobile: 'title',
               sort: (c) => c.name,
               render: (c) => (
                 <Group gap="sm" wrap="nowrap">
                   <Avatar color="gold" radius="xl" size={34}>{initials(c.name)}</Avatar>
-                  <div>
-                    <Text size="sm" fw={500}>{c.name}</Text>
+                  <div style={{ minWidth: 0 }}>
+                    <Group gap={6} wrap="nowrap">
+                      <Text size="sm" fw={500} truncate>{c.name}</Text>
+                      {c.blacklisted && <Badge color="red" variant="filled" size="xs">Blacklisted</Badge>}
+                    </Group>
                     <Text size="xs" c="dimmed" className="mono">{c.code}</Text>
                   </div>
                 </Group>
               ),
             },
             { key: 'mobile', header: 'Mobile', render: (c) => <Text size="sm" className="num">{c.mobile}</Text> },
-            { key: 'city', header: 'Area / city', sort: (c) => c.city, render: (c) => (<><Text size="sm">{c.area || '—'}</Text><Text size="xs" c="dimmed">{c.city}</Text></>) },
+            { key: 'city', header: 'Area / city', mobile: false, sort: (c) => c.city, render: (c) => (<><Text size="sm">{c.area || '—'}</Text><Text size="xs" c="dimmed">{c.city}</Text></>) },
             { key: 'branch', header: 'Home branch', hidden: !!branchId, sort: (c) => branchById[c.branchId]?.name, render: (c) => branchById[c.branchId]?.name },
             {
               key: 'kyc',
@@ -128,7 +134,7 @@ export default function Customers() {
             { key: 'bills', header: history ? 'Bills' : 'Bills today', align: 'right', sort: (c) => stats[c.id]?.count ?? 0, render: (c) => stats[c.id]?.count ?? 0 },
             { key: 'payout', header: history ? 'Total payout' : 'Payout today', align: 'right', sort: (c) => stats[c.id]?.amount ?? 0, render: (c) => <span className="num">{inr(stats[c.id]?.amount ?? 0)}</span> },
             { key: 'last', header: 'Last visit', sort: (c) => c.lastVisitAt, render: (c) => <Text size="sm">{fmtDateTime(c.lastVisitAt)}</Text> },
-            { key: 'status', header: 'Status', render: (c) => <Badge color={c.status === 'active' ? 'green' : 'gray'}>{c.status === 'active' ? 'Active' : 'Inactive'}</Badge> },
+            { key: 'status', header: 'Status', mobile: 'badge', render: (c) => <Badge color={c.status === 'active' ? 'green' : 'gray'}>{c.status === 'active' ? 'Active' : 'Inactive'}</Badge> },
             {
               key: 'actions',
               header: '',

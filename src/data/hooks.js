@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
 import { notifications } from '@mantine/notifications';
 import { list } from './api';
+import { COMPANY, ORNAMENT_TYPES } from '../config';
 
 /**
  * Loads one or more collections.
@@ -65,4 +66,23 @@ export function useStorageSync() {
       window.removeEventListener('storage', onStorage);
     };
   }, [qc]);
+}
+
+/** Company details for bills: what head office saved in Company settings, over the built-in defaults. */
+export function useCompany() {
+  const { settings } = useData('settings');
+  const saved = settings.find((r) => r.id === 'company');
+  const merged = { ...COMPANY };
+  if (saved) for (const [k, v] of Object.entries(saved)) if (v !== '' && v != null && k !== 'id') merged[k] = v;
+  return merged;
+}
+
+/** Active ornament names from the Ornament master (falls back to the built-in list). */
+export function useOrnamentNames(current) {
+  const { ornaments } = useData('ornaments');
+  const names = ornaments.length
+    ? [...ornaments].filter((o) => o.active !== false).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0)).map((o) => o.name)
+    : ORNAMENT_TYPES;
+  // Keep a value that was picked before the ornament was switched off, so old rows still show it.
+  return current && !names.includes(current) ? [...names, current] : names;
 }

@@ -1,4 +1,5 @@
-import { COMPANY, KARATS, TXN_TYPES, idTypeLabel, payoutLabel } from '../config';
+import { KARATS, TXN_TYPES, idTypeLabel, payoutLabel } from '../config';
+import { useCompany } from '../data/hooks';
 import { fmtDate, fmtTime, maskAccount, maskId, rupeesInWords } from '../lib/format';
 import { Logo } from './Logo';
 
@@ -16,7 +17,7 @@ const TERMS = [
   'The company does not buy counterfeit, stolen or adulterated gold; the seller is solely responsible for any misrepresentation.',
 ];
 
-/** Shares the margin and GST across rows by value; the last row takes the rounding so totals match exactly. */
+/** Shares the (internal) margin and GST across rows by value; the last row takes the rounding so totals match exactly. */
 function allocate(items, totalValue, marginTotal, gstTotal) {
   const r2 = (n) => Math.round(n * 100) / 100;
   const out = [];
@@ -61,6 +62,7 @@ function Row({ k, v, strong }) {
 
 /** Purchase invoice for a bill. Becomes a TAX INVOICE (with GSTIN and CGST/SGST) when GST was withheld. */
 export function Invoice({ doc, customer, branch, sale, by }) {
+  const COMPANY = useCompany();
   const pledge = sale?.txnModel === 'pledge_release' ? sale.pledge : null;
   const gst = Number(doc.gstAmount) || 0;
   const withGst = gst > 0;
@@ -96,11 +98,15 @@ export function Invoice({ doc, customer, branch, sale, by }) {
 
   // Money per ornament: value → less margin → less GST → net. Deductions are shared out in
   // proportion to each row's value; the last row takes the rounding paisa so rows add up exactly.
+  // The margin is internal: it is never printed. Each row's gold value (and its rate) is shown
+  // after the margin, so the invoice reads gold value − GST = amount paid.
   const value = pledge ? gross : doc.calculatedAmount ?? Math.round(linesValue * 100) / 100;
   const marginTotal = Math.round((value - gross) * 100) / 100; // includes any head office adjustment
-  const showMargin = Math.abs(marginTotal) >= 0.01;
   const showGst = withGst;
-  const rows = allocate(lines, linesValue, marginTotal, gst);
+  const rows = allocate(lines, linesValue, marginTotal, gst).map((i) => {
+    const shown = r2(i.value - i.margin);
+    return { ...i, value: shown, rate: fineOf(i) > 0 ? shown / fineOf(i) : i.rate };
+  });
   const address = [customer.area, customer.city, customer.state].filter(Boolean).join(', ');
   const idText = customer.idType ? `${idTypeLabel(customer.idType)} · ${customer.idType === 'pan' ? customer.idNumber : maskId(customer.idNumber)}` : '';
 
@@ -163,7 +169,7 @@ export function Invoice({ doc, customer, branch, sale, by }) {
                     <Row k="Pledge slip no." v={pledge.slipNo} strong />
                     <Row k="Pledged with" v={pledge.institution} />
                     <Row k="Principal" v={`₹ ${money(pledge.principal)}`} />
-                    <Row k="Interest + charges" v={`₹ ${money((pledge.interest || 0) + (pledge.charges || 0))}`} />
+                    <Row k="Interest" v={`₹ ${money(pledge.interest || 0)}`} />
                   </>
                 ) : (
                   <>
@@ -209,7 +215,6 @@ export function Invoice({ doc, customer, branch, sale, by }) {
               <Th label="Testing" unit="" />
               <Th className="r" label="Rate" unit="₹/g" />
               <Th className="r" label="Gold value" unit="₹" />
-              {showMargin && <Th className="r" label={marginTotal < 0 ? 'Adjust.' : 'Margin'} unit="₹" />}
               {showGst && <Th className="r" label="GST 3%" unit="₹" />}
               <Th className="r iv-col-key" label="Net wt" unit="g" />
               <Th className="r iv-col-key" label="Amount" unit="₹" />
@@ -231,7 +236,6 @@ export function Invoice({ doc, customer, branch, sale, by }) {
                 <td>{i.test || '—'}</td>
                 <td className="r">{money(i.rate)}</td>
                 <td className="r">{money(i.value)}</td>
-                {showMargin && <td className="r">{i.margin < 0 ? '+ ' : ''}{money(Math.abs(i.margin))}</td>}
                 {showGst && <td className="r">{money(i.gst)}</td>}
                 <td className="r b iv-col-key">{g3(i.net)}</td>
                 <td className="r b iv-col-key">{money(i.final)}</td>
@@ -245,8 +249,7 @@ export function Invoice({ doc, customer, branch, sale, by }) {
               <td className="r">{g3(tot.gross)}</td>
               <td className="r">{g3(tot.stone)}</td>
               <td colSpan={4} />
-              <td className="r">{money(value)}</td>
-              {showMargin && <td className="r">{marginTotal < 0 ? '+ ' : ''}{money(Math.abs(marginTotal))}</td>}
+              <td className="r">{money(gross)}</td>
               {showGst && <td className="r">{money(gst)}</td>}
               <td className="r iv-col-key">{g3(tot.net)}</td>
               <td className="r iv-col-key">{money(doc.amount)}</td>

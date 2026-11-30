@@ -1,6 +1,7 @@
 import { ActionIcon, Group, NumberInput, Select, Table, Text, Tooltip } from '@mantine/core';
 import { IconMinus, IconPlus } from '@tabler/icons-react';
-import { KARATS, ORNAMENT_TYPES, TESTING_METHODS } from '../config';
+import { KARATS, TESTING_METHODS } from '../config';
+import { useOrnamentNames } from '../data/hooks';
 import {
   blankRow, isBlankRow, itemTotals, purityFor, rebalanceToTotal, rowAmount, rowError, rowNet, setRowAmount,
 } from '../lib/saleCalc';
@@ -41,6 +42,7 @@ function CommitAmount({ value, onCommit, disabled, strong, ...rest }) {
  * net × purity × rate. Editing a row's amount or the grand total adjusts the rates so it all tallies.
  */
 export function OrnamentTable({ rows: given, onChange, rate, readOnly = false, priced = true, errorRow = null }) {
+  const ornamentNames = useOrnamentNames();
   const rows = given.length || readOnly ? given : [blankRow(rate)];
   const t = itemTotals(rows);
 
@@ -83,7 +85,7 @@ export function OrnamentTable({ rows: given, onChange, rate, readOnly = false, p
                 <Table.Td>
                   <Select
                     {...cell}
-                    data={ORNAMENT_TYPES}
+                    data={r.ornament && !ornamentNames.includes(r.ornament) ? [...ornamentNames, r.ornament] : ornamentNames}
                     searchable
                     placeholder="Select ornament"
                     value={r.ornament}

@@ -1,4 +1,5 @@
-import { Anchor, Badge, Breadcrumbs, Card, EmptyState, Group, Paper, Skeleton, Stack, Text, ThemeIcon, Title, UnstyledButton } from '@mantine/core';
+import { Anchor, Badge, Breadcrumbs, Card, EmptyState, Group, Modal, Paper, Skeleton, Stack, Text, ThemeIcon, Title, UnstyledButton } from '@mantine/core';
+import { useMediaQuery } from '@mantine/hooks';
 import { Link } from 'react-router-dom';
 import { IconInbox } from '@tabler/icons-react';
 
@@ -118,5 +119,27 @@ export function InfoRow({ label, children }) {
         {children || '—'}
       </Text>
     </Group>
+  );
+}
+
+/**
+ * Popup for adding or editing something. Full screen on phones so the keyboard never hides
+ * the fields; a centred dialog on larger screens.
+ */
+export function FormModal({ opened = true, onClose, title, size = 'lg', children, ...rest }) {
+  const phone = useMediaQuery('(max-width: 48em)');
+  return (
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      title={<Text fw={700}>{title}</Text>}
+      size={size}
+      fullScreen={phone}
+      radius={phone ? 0 : 'md'}
+      transitionProps={{ transition: phone ? 'slide-up' : 'pop', duration: 180 }}
+      {...rest}
+    >
+      {children}
+    </Modal>
   );
 }
