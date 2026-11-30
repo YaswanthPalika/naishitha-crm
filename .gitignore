@@ -1,0 +1,33 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Local assets / screenshots / documents (not part of the app)
+naishitha/
+untitled folder/
+Naishitha admin/
+pics/
+samples/
+*.pdf
+fddc173f-dd1d-41e8-b801-c7ec0a26fc01.jpg
