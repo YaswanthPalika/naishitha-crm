@@ -134,8 +134,14 @@ export function Invoice({ doc, customer, branch, sale, by }) {
       </header>
 
       {/* ── Title ─────────────── */}
-      <div className="iv-titleband">
+      {/* Title in the middle, invoice number at the right on the same line, so the photo
+          below can start level with "Type". */}
+      <div className="iv-titleband iv-titlerow">
+        <span aria-hidden="true" />
         <div className="iv-doctitle">{withGst ? 'Tax Invoice' : 'Invoice'}</div>
+        <div className="iv-billno">
+          <span>Invoice no.</span> <b className="mono">{doc.billNo}</b>
+        </div>
       </div>
 
       {/* ── Customer and transaction: one plain block, details left, photo right ─── */}
@@ -159,15 +165,7 @@ export function Invoice({ doc, customer, branch, sale, by }) {
             {withGst && <Row k="GSTIN" v={COMPANY.gstin} strong />}
           </tbody>
         </table>
-        {/* Right side: invoice number and date, with the photo under them */}
-        <div className="iv-side">
-          <table className="iv-kv iv-kv-right">
-            <tbody>
-              <Row k="Invoice no." v={<span className="mono">{doc.billNo}</span>} strong />
-            </tbody>
-          </table>
-          {photo && <PhotoImg className="iv-photo" src={photo} alt="Customer" />}
-        </div>
+        {photo && <PhotoImg className="iv-photo" src={photo} alt="Customer" />}
       </section>
 
       {/* ── Items ─────────────────────────────── */}
