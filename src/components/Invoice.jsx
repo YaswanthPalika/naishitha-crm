@@ -1,4 +1,4 @@
-import { KARATS, TXN_TYPES, idTypeLabel, payoutLabel } from '../config';
+import { KARATS, idTypeLabel, payoutLabel } from '../config';
 import { useCompany } from '../data/hooks';
 import { fmtDate, maskAccount, maskId, rupeesInWords } from '../lib/format';
 import { Logo } from './Logo';
@@ -148,8 +148,7 @@ export function Invoice({ doc, customer, branch, sale, by }) {
       <section className="iv-parties">
         <table className="iv-kv">
           <tbody>
-            <Row k="Type" v={TXN_TYPES[doc.type]} strong />
-            <Row k="Branch" v={`${branch?.name ?? ''} (${branch?.code ?? ''})`} />
+            <Row k="Branch" v={branch?.name} />
             {pledge && (
               <>
                 <Row k="Pledge slip no." v={pledge.slipNo} strong />
@@ -181,7 +180,6 @@ export function Invoice({ doc, customer, branch, sale, by }) {
               <Th className="r" label="Net wt" unit="g" />
               <Th className="c" label="Karat" unit="" />
               <Th className="c" label="Purity" unit="%" />
-              <Th className="r" label="Rate" unit="₹/g" />
               <Th className="r" label="Gold value" unit="₹" />
               {showGst && <Th className="r" label="GST 3%" unit="₹" />}
               <Th className="r" label="Amount" unit="₹" />
@@ -201,7 +199,6 @@ export function Invoice({ doc, customer, branch, sale, by }) {
                 <td className="r b">{g3(i.net)}</td>
                 <td className="c">{karatOf(i)}</td>
                 <td className="c">{Number(i.purity || 0).toFixed(2)}</td>
-                <td className="r">{money(i.rate)}</td>
                 <td className="r">{money(i.value)}</td>
                 {showGst && <td className="r">{money(i.gst)}</td>}
                 <td className="r b">{money(i.final)}</td>
@@ -215,7 +212,7 @@ export function Invoice({ doc, customer, branch, sale, by }) {
               <td className="r">{g3(tot.gross)}</td>
               <td className="r">{g3(tot.stone)}</td>
               <td className="r">{g3(tot.net)}</td>
-              <td colSpan={3} />
+              <td colSpan={2} />
               <td className="r">{money(gross)}</td>
               {showGst && <td className="r">{money(gst)}</td>}
               <td className="r">{money(doc.amount)}</td>
