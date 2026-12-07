@@ -1,6 +1,6 @@
 import { KARATS, TXN_TYPES, idTypeLabel, payoutLabel } from '../config';
 import { useCompany } from '../data/hooks';
-import { fmtDate, fmtTime, maskAccount, maskId, rupeesInWords } from '../lib/format';
+import { fmtDate, maskAccount, maskId, rupeesInWords } from '../lib/format';
 import { Logo } from './Logo';
 import { rateShare } from '../lib/rates';
 import { PhotoImg } from './Photo';
@@ -110,49 +110,30 @@ export function Invoice({ doc, customer, branch, sale, by }) {
     return { ...i, value: shown, rate: fineOf(i) > 0 ? shown / fineOf(i) : i.rate };
   });
   const address = [customer.area, customer.city, customer.state].filter(Boolean).join(', ');
+  const branchLine = `${(branch?.name ?? '').trim()} branch`;
   const idText = customer.idType ? `${idTypeLabel(customer.idType)} · ${customer.idType === 'pan' ? customer.idNumber : maskId(customer.idNumber)}` : '';
 
   return (
     <div className="iv">
       {doc.status === 'cancelled' && <div className="iv-stamp">CANCELLED</div>}
 
-      {/* ── Letterhead ─────────────────────────────── */}
-      <header className="iv-top">
-        <div className="iv-company">
-          <div className="iv-brandrow">
-            <Logo size={42} radius={0} />
-            <div>
-              <h1>{COMPANY.name}</h1>
-              <div className="iv-tagline">{COMPANY.tagline}</div>
-            </div>
-          </div>
-          <div>
-            <div className="iv-addr">
-              {branch?.name} branch · {[branch?.address, branch?.city].filter(Boolean).join(', ')}
-              <br />
-              Tel {COMPANY.phone} · {COMPANY.email} · {COMPANY.website}
-              {withGst && (
-                <>
-                  <br />
-                  <b>GSTIN {COMPANY.gstin}</b> · State {COMPANY.stateName} ({COMPANY.stateCode})
-                </>
-              )}
-            </div>
+      {/* ── Letterhead: logo on the far left; name, tagline and contact centred on the page ─── */}
+      <header className="iv-head">
+        <Logo size={58} radius={0} />
+        <div className="iv-head-text">
+          <h1>{COMPANY.name}</h1>
+          <div className="iv-tagline">{COMPANY.tagline}</div>
+          <div className="iv-contact">
+            {branchLine} · {COMPANY.phone} · {COMPANY.email}
           </div>
         </div>
-        <div className="iv-doc">
-          <div className="iv-docsub">Purchase of gold · {TXN_TYPES[doc.type]}</div>
-          <table className="iv-kv iv-kv-right">
-            <tbody>
-              <Row k="Invoice no." v={<span className="mono">{doc.billNo}</span>} strong />
-              <Row k="Date" v={`${fmtDate(doc.createdAt)}, ${fmtTime(doc.createdAt)}`} />
-              {withGst && <Row k="Place of supply" v={`${COMPANY.stateCode} – ${COMPANY.stateName}`} />}
-            </tbody>
-          </table>
+        <div className="iv-head-date">
+          <span>Date</span>
+          <b>{fmtDate(doc.createdAt)}</b>
         </div>
       </header>
 
-      {/* ── Document title, centred above the two cards ─────────────── */}
+      {/* ── Title ─────────────── */}
       <div className="iv-titleband">
         <div className="iv-doctitle">{withGst ? 'Tax Invoice' : 'Invoice'}</div>
       </div>
@@ -174,9 +155,19 @@ export function Invoice({ doc, customer, branch, sale, by }) {
             <Row k="Address" v={address} />
             <Row k="ID proof" v={idText} />
             {customer.pan && !(customer.idType === 'pan' && customer.idNumber === customer.pan) && <Row k="PAN" v={customer.pan} />}
+            <Row k="Place of supply" v={`${COMPANY.stateCode} – ${COMPANY.stateName}`} />
+            {withGst && <Row k="GSTIN" v={COMPANY.gstin} strong />}
           </tbody>
         </table>
-        {photo && <PhotoImg className="iv-photo" src={photo} alt="Customer" />}
+        {/* Right side: invoice number and date, with the photo under them */}
+        <div className="iv-side">
+          <table className="iv-kv iv-kv-right">
+            <tbody>
+              <Row k="Invoice no." v={<span className="mono">{doc.billNo}</span>} strong />
+            </tbody>
+          </table>
+          {photo && <PhotoImg className="iv-photo" src={photo} alt="Customer" />}
+        </div>
       </section>
 
       {/* ── Items ─────────────────────────────── */}

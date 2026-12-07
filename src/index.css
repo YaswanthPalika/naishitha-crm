@@ -354,10 +354,10 @@ body {
 /* customer and transaction: one plain block, details left, photo right */
 .iv-parties { display: flex; gap: 14px; align-items: flex-start; margin: 30px 0 12px; }
 .iv-parties .iv-kv th, .iv-parties .iv-kv td { padding-top: 1px; padding-bottom: 1px; line-height: 1.35; }
-.iv-parties .iv-kv { flex: 0 1 50%; width: 50%; max-width: 50%; } /* long addresses wrap before the middle */
-.iv-parties .iv-kv td { overflow-wrap: anywhere; }
-.iv-parties .iv-photo { margin-left: auto; }
-.iv-parties .iv-kv th { width: 22mm; }
+.iv-parties > .iv-kv { flex: 0 1 50%; width: 50%; max-width: 50%; } /* long addresses wrap before the middle */
+.iv-parties > .iv-kv td { overflow-wrap: anywhere; }
+.iv-side { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.iv-parties > .iv-kv th { width: 22mm; }
 .iv-photo { flex: none; width: 25mm; height: 30mm; object-fit: cover; object-position: center top; border: 1px solid var(--line); background: #fff; display: block; }
 
 /* items: same light spreadsheet look as the ornament table in the app */
@@ -467,6 +467,15 @@ body {
 .iv-items { display: table; width: 100%; table-layout: auto; }
 .iv-titleband { margin-top: 2px; }
 .iv-sign-for { text-align: center; }
+
+/* letterhead: centred brand and contact lines; invoice no. and date on the left under the title */
+.iv-head { display: grid; grid-template-columns: 26mm 1fr 26mm; align-items: center; gap: 12px; padding-bottom: 10px; border-bottom: 3px double var(--ink); }
+.iv-head-text { text-align: center; }
+.iv-head-date { justify-self: end; text-align: right; font-size: 11px; white-space: nowrap; }
+.iv-head-date span { display: block; font-size: 8.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.iv-head-text h1 { margin: 0; font-size: 22px; line-height: 1.05; font-weight: 800; letter-spacing: -0.01em; }
+.iv-head-text .iv-tagline { margin-top: 3px; }
+.iv-contact { margin-top: 6px; color: #374151; font-size: 10px; line-height: 1.55; }
 
 /* invoice table header: label on the first line, unit on the second, for every column */
 .iv-items th { vertical-align: top; }
