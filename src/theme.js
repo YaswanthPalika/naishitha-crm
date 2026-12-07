@@ -15,6 +15,10 @@ const gold = [
   '#6a500b',
 ];
 
+// Everywhere: label, then the input, then the grey hint (description), then any error.
+const ORDER = { inputWrapperOrder: ['label', 'input', 'description', 'error'] };
+const below = (extra = {}) => ({ defaultProps: { ...ORDER, ...extra } });
+
 export const theme = createTheme({
   colors: { gold },
   primaryColor: 'gold',
@@ -33,9 +37,24 @@ export const theme = createTheme({
       styles: { root: { flexShrink: 0, overflow: 'visible' }, label: { overflow: 'visible', textOverflow: 'clip' } },
     },
     Button: { defaultProps: { radius: 'md' } },
-    TextInput: { defaultProps: { radius: 'md' } },
-    Select: { defaultProps: { radius: 'md', allowDeselect: false, checkIconPosition: 'right' } },
-    NumberInput: { defaultProps: { radius: 'md', thousandSeparator: ',', hideControls: true } },
+    InputWrapper: below(),
+    TextInput: below({ radius: 'md' }),
+    Select: below({ radius: 'md', allowDeselect: false, checkIconPosition: 'right' }),
+    NumberInput: below({ radius: 'md', thousandSeparator: ',', hideControls: true }),
+    PasswordInput: below(),
+    Textarea: below(),
+    Autocomplete: below(),
+    MultiSelect: below(),
+    TagsInput: below(),
+    NativeSelect: below(),
+    FileInput: below(),
+    DateInput: below(),
+    DatePickerInput: below(),
+    DateTimePicker: below(),
+    MonthPickerInput: below(),
+    TimeInput: below(),
+    RadioGroup: below(),
+    CheckboxGroup: below(),
     Modal: { defaultProps: { radius: 'md', centered: true, overlayProps: { backgroundOpacity: 0.45, blur: 2 } } },
     Tooltip: { defaultProps: { withArrow: true, openDelay: 300 } },
     Table: { defaultProps: { verticalSpacing: 'sm', highlightOnHover: true } },

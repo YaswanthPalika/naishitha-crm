@@ -157,41 +157,26 @@ export function Invoice({ doc, customer, branch, sale, by }) {
         <div className="iv-doctitle">{withGst ? 'Tax Invoice' : 'Invoice'}</div>
       </div>
 
-      {/* ── Parties ─────────────────────────────── */}
+      {/* ── Customer and transaction: one plain block, details left, photo right ─── */}
       <section className="iv-parties">
-        <div className="iv-panel">
-          <div className="iv-panel-h">{pledge ? 'Pledge release' : 'Transaction'}</div>
-          <div className="iv-panel-b">
-            <table className="iv-kv">
-              <tbody>
-                <Row k="Type" v={TXN_TYPES[doc.type]} strong />
-                <Row k="Branch" v={`${branch?.name ?? ''} (${branch?.code ?? ''})`} />
-                {pledge ? (
-                  <>
-                    <Row k="Pledge slip no." v={pledge.slipNo} strong />
-                    <Row k="Pledged with" v={pledge.institution} />
-                  </>
-                ) : null}
-              </tbody>
-            </table>
-          </div>
-        </div>
-        <div className="iv-panel">
-          <div className="iv-panel-h">Customer (seller)</div>
-          <div className="iv-panel-b iv-customer">
-            <table className="iv-kv">
-              <tbody>
-                <Row k="Name" v={customer.name} strong />
-                <Row k="Customer code" v={customer.code} />
-                <Row k="Mobile" v={customer.mobile} />
-                <Row k="Address" v={address} />
-                <Row k="ID proof" v={idText} />
-                <Row k="PAN" v={customer.pan} />
-              </tbody>
-            </table>
-            {photo && <PhotoImg className="iv-photo" src={photo} alt="Customer" />}
-          </div>
-        </div>
+        <table className="iv-kv">
+          <tbody>
+            <Row k="Type" v={TXN_TYPES[doc.type]} strong />
+            <Row k="Branch" v={`${branch?.name ?? ''} (${branch?.code ?? ''})`} />
+            {pledge && (
+              <>
+                <Row k="Pledge slip no." v={pledge.slipNo} strong />
+                <Row k="Pledged with" v={pledge.institution} />
+              </>
+            )}
+            <Row k="Name" v={customer.name} strong />
+            <Row k="Mobile" v={customer.mobile} />
+            <Row k="Address" v={address} />
+            <Row k="ID proof" v={idText} />
+            {customer.pan && !(customer.idType === 'pan' && customer.idNumber === customer.pan) && <Row k="PAN" v={customer.pan} />}
+          </tbody>
+        </table>
+        {photo && <PhotoImg className="iv-photo" src={photo} alt="Customer" />}
       </section>
 
       {/* ── Items ─────────────────────────────── */}

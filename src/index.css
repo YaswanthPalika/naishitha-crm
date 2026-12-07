@@ -351,15 +351,14 @@ body {
 .iv-kv-right { width: auto; margin-left: auto; }
 .iv-kv-right td { text-align: right; }
 
-/* parties */
-.iv-parties { display: grid; grid-template-columns: 1.25fr 1fr; gap: 10px; margin: 10px 0; }
-.iv-panel { border: 1px solid var(--line); }
-.iv-panel-h { background: var(--soft); border-bottom: 1px solid var(--line); padding: 4px 8px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #374151; }
-.iv-panel-b { padding: 6px 8px; }
-.iv-customer { display: flex; gap: 8px; align-items: stretch; }
-.iv-customer table { flex: 1; }
-/* Photo runs the full height of the card (portrait), with a 1.5px black frame. */
-.iv-photo { flex: none; align-self: stretch; width: 28mm; min-height: 35mm; height: auto; object-fit: cover; object-position: center top; border: 1.5px solid #000; background: #fff; display: block; }
+/* customer and transaction: one plain block, details left, photo right */
+.iv-parties { display: flex; gap: 14px; align-items: flex-start; margin: 30px 0 12px; }
+.iv-parties .iv-kv th, .iv-parties .iv-kv td { padding-top: 1px; padding-bottom: 1px; line-height: 1.35; }
+.iv-parties .iv-kv { flex: 0 1 50%; width: 50%; max-width: 50%; } /* long addresses wrap before the middle */
+.iv-parties .iv-kv td { overflow-wrap: anywhere; }
+.iv-parties .iv-photo { margin-left: auto; }
+.iv-parties .iv-kv th { width: 22mm; }
+.iv-photo { flex: none; width: 25mm; height: 30mm; object-fit: cover; object-position: center top; border: 1px solid var(--line); background: #fff; display: block; }
 
 /* items: same light spreadsheet look as the ornament table in the app */
 .iv-items { margin-bottom: 10px; border: 1px solid var(--line); font-size: 10px; }
@@ -422,12 +421,11 @@ body {
   .iv-doc { text-align: left; }
   .iv-kv-right { margin-left: 0; }
   .iv-kv-right td { text-align: left; }
-  .iv-parties, .iv-foot-grid { grid-template-columns: 1fr; }
+  .iv-foot-grid { grid-template-columns: 1fr; }
   .iv-items { display: block; overflow-x: auto; }
   .iv-terms ol { columns: 1; }
 }
 .iv-items .iv-minus { color: #9f1239; }
-.iv-parties { grid-template-columns: 1fr 1.25fr; }
 .iv-titleband { text-align: center; padding: 10px 0 8px; border-bottom: 1px solid var(--line); }
 .iv-titleband .iv-doctitle { font-size: 20px; font-weight: 800; letter-spacing: 0.24em; text-transform: uppercase; }
 .iv-titleband .iv-docsub { margin: 1px 0 8px; color: var(--muted); font-size: 10px; }
