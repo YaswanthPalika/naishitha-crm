@@ -50,6 +50,13 @@ export const TESTING_METHODS = ['Touchstone', 'XRF machine', 'Acid test', 'Hallm
 
 export const GST_PCT = 3;
 
+/**
+ * Bill numbers: series / branch short name + financial year / running number, e.g.
+ * GST bill "NSG/PND26/01", non-GST bill "NSG01/PND26/01". Each series counts separately per branch and year.
+ */
+export const BILL_SERIES = { gst: 'NSG', nonGst: 'NSG01' };
+export const billPrefix = (shortCode, gst, yy) => `${gst ? BILL_SERIES.gst : BILL_SERIES.nonGst}/${shortCode}${yy}/`;
+
 /** Gold in pledge: loan-to-value verdicts (exposure ÷ gold value). */
 export const LTV_BANDS = [
   { max: 70, label: 'Safe', color: 'green' },
@@ -206,32 +213,20 @@ export const ROLE_LABEL = {
   admin: 'Super admin',
   gst_admin: 'Admin (GST bills)',
   manager: 'Branch manager',
-  staff: 'Branch staff',
 };
+
+/** Role labels as `viewer` may see them: only the super admin knows there are two kinds of admin. */
+export function roleLabels(viewer) {
+  const superViewer = viewer?.role === 'admin' && !viewer?.gstOnly;
+  return superViewer ? ROLE_LABEL : { gst_admin: 'Admin', manager: 'Branch manager' };
+}
+export const roleLabel = (u, viewer) => (u?.hidden ? 'Head office' : roleLabels(viewer)[roleOf(u)] ?? (u?.role === 'admin' ? 'Admin' : 'Branch manager'));
 
 /**
  * Role key for labels and forms. The GST admin is stored as role 'admin' with `gstOnly: true`:
  * same powers as the super admin, but only GST bills are shown to them.
  */
 export const roleOf = (u) => (u?.role === 'admin' && u?.gstOnly ? 'gst_admin' : u?.role);
-
-/**
- * Live market reference shown in the header. The international spot price is
- * converted to an Indian estimate by adding import duty (GST not included).
- */
-export const MARKET = {
-  apiGold: 'https://api.gold-api.com/price/XAU/INR',
-  apiSilver: 'https://api.gold-api.com/price/XAG/INR',
-  sourceName: 'gold-api.com',
-  sourceUrl: 'https://gold-api.com',
-  importDutyPct: 6,
-  refreshMinutes: 5,
-  karats: [
-    { key: 'k24', label: '24K', purity: 99.9, factor: 1 },
-    { key: 'k22', label: '22K', purity: 91.6, factor: 0.916 },
-    { key: 'k18', label: '18K', purity: 75, factor: 0.75 },
-  ],
-};
 
 /** Transactions above this need PAN on file. */
 export const PAN_THRESHOLD = 200000;

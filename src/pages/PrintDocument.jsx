@@ -26,8 +26,8 @@ export default function PrintDocument() {
   // "Print" buttons open this page with ?print=1 to go straight to the print dialog.
   const [params] = useSearchParams();
   const autoPrint = params.get('print') === '1';
-  // The GST admin can only open GST bills (no estimates, no non-GST bills).
-  const hidden = gstOnly && !(isBill && isGstBill(doc));
+  // The GST admin can't open non-GST bills.
+  const hidden = gstOnly && isBill && !isGstBill(doc);
   const ready = !d.loading && !!doc && !!customer && !hidden && (can('history.view') || isToday(doc.createdAt));
   useEffect(() => {
     if (!autoPrint || !ready) return undefined;

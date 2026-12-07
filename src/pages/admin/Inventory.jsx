@@ -99,7 +99,7 @@ export default function Inventory() {
     <>
       <PageHeader
         title="Gold inventory"
-        subtitle={gstOnly ? 'Gold bought on GST bills, per branch.' : 'Gold bought at each branch, less what has been sent to the refinery.'}
+        subtitle="Gold bought at each branch, less what has been sent to the refinery."
         actions={
           !gstOnly && (
             <Button leftSection={<IconTruckDelivery size={16} />} onClick={() => setDispatching(true)}>

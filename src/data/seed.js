@@ -3,9 +3,44 @@
 
 import dayjs from 'dayjs';
 import { computeLine, totals } from '../lib/calc';
-import { financialYear, round2 } from '../lib/format';
-import { COMPANY, ORNAMENT_TYPES } from '../config';
+import { fyYear, round2 } from '../lib/format';
+import { COMPANY, GST_PCT, ORNAMENT_TYPES, billPrefix } from '../config';
 import { buildDemoSales } from './demoSales';
+
+/**
+ * Employee profile for each seeded user (demo values). Also used by db.js to fill these
+ * fields onto users saved by older versions.
+ */
+const USER_PROFILES = {
+  'u-admin': { employeeCode: 'EMP-0001', designation: 'Managing director', joinDays: 430, monthlySalary: 85000, performanceRating: 5, dob: '1984-03-12', email: 'md@naishithagold.in', address: 'MVP Colony, Visakhapatnam', emergency: ['Sirisha N', '9000001001'], aadhaarLast4: '4821' },
+  'u-gst': { employeeCode: 'EMP-0002', designation: 'Accounts & GST officer', joinDays: 380, monthlySalary: 52000, performanceRating: 4, dob: '1990-07-25', email: 'accounts@naishithagold.in', address: 'Seethammadhara, Visakhapatnam', emergency: ['Ravi K', '9000001002'], aadhaarLast4: '7310' },
+  'u-1': { employeeCode: 'EMP-0003', designation: 'Branch manager', joinDays: 410, monthlySalary: 32000, performanceRating: 4, dob: '1992-11-02', email: 'pendurthi@naishithagold.in', address: 'Pendurthi, Visakhapatnam', emergency: ['Kota Ramesh', '9000001003'], aadhaarLast4: '5562' },
+  'u-2': { employeeCode: 'EMP-0004', designation: 'Branch manager', joinDays: 290, monthlySalary: 30000, performanceRating: 5, dob: '1989-01-18', email: 'gajuwaka@naishithagold.in', address: 'Old Gajuwaka, Visakhapatnam', emergency: ['Varma Lakshmi', '9000001004'], aadhaarLast4: '1189' },
+  'u-3': { employeeCode: 'EMP-0005', designation: 'Branch manager', joinDays: 140, monthlySalary: 27000, performanceRating: 3, dob: '1995-05-30', email: 'srikakulam@naishithagold.in', address: 'Day & Night Junction, Srikakulam', emergency: ['Mandala Srinu', '9000001005'], aadhaarLast4: '9043' },
+  'u-4': { employeeCode: 'EMP-0006', designation: 'Gold appraiser', joinDays: 260, monthlySalary: 19000, performanceRating: 4, dob: '1997-09-09', email: '', address: 'Sujatha Nagar, Visakhapatnam', emergency: ['Pilla Appa Rao', '9000001006'], aadhaarLast4: '6627' },
+  'u-5': { employeeCode: 'EMP-0007', designation: 'Customer executive', joinDays: 120, monthlySalary: 16000, performanceRating: 3, dob: '1999-12-14', email: '', address: 'Kurmannapalem, Visakhapatnam', emergency: ['Gorle Satyam', '9000001007'], aadhaarLast4: '3058' },
+};
+
+export function userProfileDefaults(id, today = dayjs()) {
+  const p = USER_PROFILES[id];
+  if (!p) return {};
+  return {
+    employeeCode: p.employeeCode,
+    designation: p.designation,
+    joinDate: today.subtract(p.joinDays, 'day').format('YYYY-MM-DD'),
+    dateOfBirth: p.dob,
+    email: p.email,
+    address: p.address,
+    monthlySalary: p.monthlySalary,
+    salaryMode: 'bank',
+    salaryBank: { bankName: 'State Bank of India', accountNo: `3021${String(p.monthlySalary).padStart(8, '0')}`, ifsc: 'SBIN0001234' },
+    emergencyContact: { name: p.emergency[0], phone: p.emergency[1] },
+    aadhaarLast4: p.aadhaarLast4,
+    notes: '',
+    performanceRating: p.performanceRating,
+    performanceNote: p.performanceRating >= 5 ? 'Consistently strong — top branch numbers.' : p.performanceRating >= 4 ? 'Reliable; keeps KYC complete.' : 'Improve walk-in conversion and punctuality.',
+  };
+}
 
 function makeRng(seed) {
   return () => {
@@ -40,21 +75,27 @@ const ENQUIRY_NOTES = [
   'Enquired about selling a gold coin',
   'Wants a callback with today\'s rate',
 ];
+// [ornament, approx. gross g, pieces] the customer says they will bring.
+const ENQUIRY_GOLD = [['Chain', 20, 1], ['Bangles (Valayal)', 32.5, 4], ['Necklace', 28, 1], ['Coin', 8, 1], ['Ring (Modiram)', 6.5, 2], ['Thali Chain', 15, 1], ['Jimikki / Jhumka', 4.2, 2]];
 const INSTITUTIONS = ['Muthoot Finance', 'Manappuram Finance', 'SBI gold loan', 'Union Bank gold loan', 'IIFL gold loan'];
 
 export function buildSeed() {
   const r = makeRng(20261125);
   const pick = (arr) => arr[Math.floor(r() * arr.length)];
   const int = (a, b) => Math.floor(a + r() * (b - a + 1));
-  const now = dayjs();
+  // Demo activity runs from today to 6 days ahead. Day numbers below count back from the last
+  // demo day, so `TODAY` (6) is today and 0 is six days from now.
+  const TODAY = 6;
+  const today = dayjs();
+  const now = today.add(TODAY, 'day').endOf('day');
 
-  /** A timestamp `daysAgo` days back at hh:mm, never later than now. */
+  /** A timestamp `daysAgo` days back from the last demo day, at hh:mm. */
   const at = (daysAgo, h, m) => {
     let t = now.subtract(daysAgo, 'day').hour(h).minute(m).second(0).millisecond(0);
-    if (t.isAfter(now)) {
-      // Early in the day: spread "today" items between midnight and now so they stay on today.
-      const start = now.startOf('day');
-      t = start.add(Math.floor(r() * Math.max(1, now.diff(start, 'minute'))), 'minute');
+    if (t.isSame(today, 'day') && t.isAfter(today)) {
+      // Today's items stay before the current time: spread them between midnight and now.
+      const start = today.startOf('day');
+      t = start.add(Math.floor(r() * Math.max(1, today.diff(start, 'minute'))), 'minute');
     }
     return t.toISOString();
   };
@@ -62,9 +103,9 @@ export function buildSeed() {
 
   // ---------------------------------------------------------------- branches
   const branches = [
-    { id: 'br-1', code: 'NSG01', name: 'Pendurthi', address: '1st Floor, Main Road, opp. Goshala, Pendurthi', city: 'Visakhapatnam', phone: '0891 2700101', active: true, createdAt: at(420, 10, 0) },
-    { id: 'br-2', code: 'NSG02', name: 'Gajuwaka', address: 'Opp. RTC Depot, Old Gajuwaka', city: 'Visakhapatnam', phone: '0891 2700202', active: true, createdAt: at(300, 10, 0) },
-    { id: 'br-3', code: 'NSG03', name: 'Srikakulam', address: 'Near Day & Night Junction, Srikakulam', city: 'Srikakulam', phone: '08942 270303', active: true, createdAt: at(150, 10, 0) },
+    { id: 'br-1', code: 'NSG01', shortCode: 'PND', name: 'Pendurthi', address: '1st Floor, Main Road, opp. Goshala, Pendurthi', city: 'Visakhapatnam', phone: '0891 2700101', active: true, createdAt: at(420, 10, 0) },
+    { id: 'br-2', code: 'NSG02', shortCode: 'GJW', name: 'Gajuwaka', address: 'Opp. RTC Depot, Old Gajuwaka', city: 'Visakhapatnam', phone: '0891 2700202', active: true, createdAt: at(300, 10, 0) },
+    { id: 'br-3', code: 'NSG03', shortCode: 'SKL', name: 'Srikakulam', address: 'Near Day & Night Junction, Srikakulam', city: 'Srikakulam', phone: '08942 270303', active: true, createdAt: at(150, 10, 0) },
   ];
   const branchById = Object.fromEntries(branches.map((b) => [b.id, b]));
 
@@ -75,16 +116,16 @@ export function buildSeed() {
     { id: 'u-1', name: 'Sravani Kota', username: 'pendurthi', password: 'demo123', role: 'manager', branchId: 'br-1', phone: '9000000011' },
     { id: 'u-2', name: 'Anil Varma', username: 'gajuwaka', password: 'demo123', role: 'manager', branchId: 'br-2', phone: '9000000012' },
     { id: 'u-3', name: 'Deepika Mandala', username: 'srikakulam', password: 'demo123', role: 'manager', branchId: 'br-3', phone: '9000000013' },
-    { id: 'u-4', name: 'Suresh Pilla', username: 'suresh', password: 'demo123', role: 'staff', branchId: 'br-1', phone: '9000000021' },
-    { id: 'u-5', name: 'Lakshmi Gorle', username: 'lakshmi', password: 'demo123', role: 'staff', branchId: 'br-2', phone: '9000000022' },
-  ].map((u) => ({ ...u, active: true, createdAt: at(200, 10, 0) }));
+    { id: 'u-4', name: 'Suresh Pilla', username: 'suresh', password: 'demo123', role: 'manager', branchId: 'br-1', phone: '9000000021' },
+    { id: 'u-5', name: 'Lakshmi Gorle', username: 'lakshmi', password: 'demo123', role: 'manager', branchId: 'br-2', phone: '9000000022' },
+  ].map((u) => ({ ...u, ...userProfileDefaults(u.id, today), active: true, createdAt: at(200, 10, 0) }));
   const managerOf = (branchId) => users.find((u) => u.branchId === branchId && u.role === 'manager').id;
 
   // ------------------------------------------------------------------- rates
   const rates = [];
   const rateByDay = {};
-  for (let d = 45; d >= 0; d--) {
-    const cash = d === 0 ? 12100 : 12100 - d * 8 + int(-40, 40);
+  for (let d = TODAY; d >= 0; d--) {
+    const cash = d === TODAY ? 12100 : 12100 + (TODAY - d) * 8 + int(-40, 40);
     const entry = {
       id: `rt-${d}`,
       date: now.subtract(d, 'day').format('YYYY-MM-DD'),
@@ -93,6 +134,11 @@ export function buildSeed() {
       silver: 150 + int(-4, 4),
       setBy: 'u-admin',
       createdAt: at(d, 9, 0),
+      updatedBy: 'u-admin',
+      updatedAt: at(d, 9, 0),
+      reason: '',
+      changeCount: 0,
+      previous: null,
     };
     rates.push(entry);
     rateByDay[d] = entry;
@@ -156,12 +202,13 @@ export function buildSeed() {
   const registers = [];
   const seq = {};
   const nextSeq = (k) => (seq[k] = (seq[k] ?? 0) + 1);
-  const billNo = (branchId, iso) => {
-    const fy = financialYear(iso);
-    const code = branchById[branchId].code;
-    return `${fy}/${code}/${String(nextSeq(`bill:${branchId}:${fy}`)).padStart(4, '0')}`;
+  // GST and non-GST bills have separate series: NSG/PND26/01 and NSG01/PND26/01.
+  const billNo = (branchId, iso, gst) => {
+    const prefix = billPrefix(branchById[branchId].shortCode, gst, fyYear(iso));
+    return `${prefix}${String(nextSeq(`bill:${prefix}`)).padStart(2, '0')}`;
   };
   const estNo = (branchId) => `EST/${branchById[branchId].code}/${String(nextSeq(`est:${branchId}`)).padStart(4, '0')}`;
+  const enqNo = (branchId) => `ENQ/${branchById[branchId].code}/${String(nextSeq(`enq:${branchId}`)).padStart(4, '0')}`;
   const rnNo = (branchId) => `RN/${branchById[branchId].code}/${String(nextSeq(`rn:${branchId}`)).padStart(4, '0')}`;
 
   const makeItems = (daysAgo, basis) => {
@@ -192,19 +239,19 @@ export function buildSeed() {
     cash.push({ id: `cash-${cash.length + 1}`, branchId, date: key(iso), kind, category, amount: round2(amount), note, ref, createdAt: iso, createdBy: by });
   };
 
-  for (let d = 29; d >= 0; d--) {
+  for (let d = TODAY; d >= 0; d--) {
     for (const b of branches) {
-      const isToday = d === 0;
+      const isToday = d === TODAY;
       const day = now.subtract(d, 'day');
-      if (day.day() === 0 && d > 3) continue; // closed on Sundays (recent days always have data for demos)
+      if (day.day() === 0 && !isToday) continue; // closed on Sundays (today always has data for demos)
       const opening = 1000000 + int(0, 4) * 50000;
       const openedAt = at(d, 9, int(30, 50));
       const reg = { id: `reg-${b.id}-${d}`, branchId: b.id, date: key(openedAt), opening, notes: '', openedBy: managerOf(b.id), openedAt, closedAt: null, closingCounted: null };
       registers.push(reg);
       let balance = opening;
 
-      // Guaranteed activity today and in the last 3 days so demos always have data.
-      const count = isToday ? (b.id === 'br-1' ? 3 : 2) : d <= 3 ? int(2, 3) : int(0, 2);
+      // Guaranteed activity every demo day.
+      const count = isToday ? (b.id === 'br-1' ? 3 : 2) : int(1, 3);
       for (let n = 0; n < count; n++) {
         const pool = kycCustomers(b.id);
         const c = pool[int(0, pool.length - 1)];
@@ -212,20 +259,23 @@ export function buildSeed() {
         const basis = payoutMode === 'cash' ? 'cash' : 'imps';
         const items = makeItems(d, basis);
         const t = totals(items);
-        let cashAmount = payoutMode === 'cash' ? t.payable : payoutMode === 'cash_account' ? Math.min(t.payable, 50000) : 0;
+        // About 4 in 10 bills have GST withheld (3% of the final amount).
+        const gstAmount = r() < 0.4 ? round2((t.payable * GST_PCT) / 100) : 0;
+        const payable = round2(t.payable - gstAmount);
+        let cashAmount = payoutMode === 'cash' ? payable : payoutMode === 'cash_account' ? Math.min(payable, 50000) : 0;
         if (cashAmount > balance && c.bank) {
           payoutMode = 'account';
           cashAmount = 0;
         } else if (cashAmount > balance) continue;
         const estAt = at(d, 10 + n * 3, int(0, 40));
         let txnAtD = dayjs(estAt).add(int(8, 25), 'minute');
-        if (txnAtD.isAfter(now)) txnAtD = now;
+        if (txnAtD.isSame(today, 'day') && txnAtD.isAfter(today)) txnAtD = today;
         const txnAt = txnAtD.toISOString();
-        const by = n % 2 && b.id !== 'br-3' ? users.find((u) => u.branchId === b.id && u.role === 'staff')?.id ?? managerOf(b.id) : managerOf(b.id);
+        const by = n % 2 && b.id !== 'br-3' ? users.find((u) => u.branchId === b.id && u.role === 'manager' && u.id !== managerOf(b.id))?.id ?? managerOf(b.id) : managerOf(b.id);
         const est = { id: `est-${estimates.length + 1}`, estNo: estNo(b.id), branchId: b.id, customerId: c.id, items, total: t.payable, status: 'converted', transactionId: null, createdAt: estAt, createdBy: by };
         const txn = {
           id: `txn-${transactions.length + 1}`,
-          billNo: billNo(b.id, txnAt),
+          billNo: billNo(b.id, txnAt, gstAmount > 0),
           branchId: b.id,
           customerId: c.id,
           estimateId: est.id,
@@ -233,14 +283,16 @@ export function buildSeed() {
           items,
           grossWeight: t.gross,
           netWeight: t.net,
-          amount: t.payable,
+          approvedAmount: t.payable,
+          gstAmount,
+          amount: payable,
           payoutMode,
           cashAmount: round2(cashAmount),
-          accountAmount: round2(t.payable - cashAmount),
+          accountAmount: round2(payable - cashAmount),
           status: 'paid',
           cancelReason: '',
           createdAt: txnAt,
-          createdBy: managerOf(b.id),
+          createdBy: by,
         };
         est.transactionId = txn.id;
         estimates.push(est);
@@ -254,13 +306,14 @@ export function buildSeed() {
 
       if (!isToday) {
         reg.closedAt = at(d, 19, int(0, 30));
+        reg.closedBy = managerOf(b.id);
         // balance is finalised after renewal/recovery entries below
       }
     }
   }
 
   // one cancelled bill for realism
-  const cancelled = transactions.find((t) => dayjs(t.createdAt).isBefore(now.subtract(9, 'day')) && t.cashAmount > 0);
+  const cancelled = transactions.find((t) => key(t.createdAt) !== today.format('YYYY-MM-DD') && t.cashAmount > 0);
   if (cancelled) {
     cancelled.status = 'cancelled';
     cancelled.cancelReason = 'Customer withdrew before handover — wrong purity entered';
@@ -269,12 +322,12 @@ export function buildSeed() {
 
   // open and cancelled estimates
   const openPlan = [
-    { d: 0, b: 'br-1', status: 'open' },
-    { d: 1, b: 'br-2', status: 'open' },
-    { d: 2, b: 'br-1', status: 'open' },
-    { d: 3, b: 'br-3', status: 'open' },
-    { d: 8, b: 'br-2', status: 'cancelled' },
-    { d: 15, b: 'br-1', status: 'cancelled' },
+    { d: 6, b: 'br-1', status: 'open' },
+    { d: 6, b: 'br-2', status: 'open' },
+    { d: 5, b: 'br-1', status: 'open' },
+    { d: 4, b: 'br-3', status: 'open' },
+    { d: 3, b: 'br-2', status: 'cancelled' },
+    { d: 1, b: 'br-1', status: 'cancelled' },
   ];
   for (const p of openPlan) {
     const pool = kycCustomers(p.b);
@@ -288,42 +341,53 @@ export function buildSeed() {
   // ------------------------------------------------------ enquiries & visits
   const enquiries = [];
   const enquiryPlan = [
-    { d: 0, follow: 2, status: 'open' },
-    { d: 1, follow: 0, status: 'open' },
-    { d: 3, follow: -1, status: 'open' },
+    { d: 6, follow: 0, status: 'open' },
+    { d: 6, follow: 2, status: 'open' },
+    { d: 5, follow: 1, status: 'open' },
     { d: 4, follow: 0, status: 'open' },
-    { d: 6, follow: 5, status: 'open' },
-    { d: 9, follow: -3, status: 'open' },
-    { d: 12, follow: null, status: 'closed' },
-    { d: 18, follow: null, status: 'closed' },
+    { d: 3, follow: 3, status: 'open' },
+    { d: 2, follow: 1, status: 'open' },
+    { d: 1, follow: null, status: 'closed' },
+    { d: 0, follow: null, status: 'closed' },
   ];
   const enquiryCustomers = customers.filter((c) => c.enquiryOnly);
   enquiryPlan.forEach((p, i) => {
     const c = enquiryCustomers[i % enquiryCustomers.length];
     const createdAt = at(p.d, 12, int(0, 59));
+    const by = managerOf(c.branchId);
+    const intake = { ornamentType: ENQUIRY_GOLD[i % ENQUIRY_GOLD.length][0], grossWeight: ENQUIRY_GOLD[i % ENQUIRY_GOLD.length][1], pieces: ENQUIRY_GOLD[i % ENQUIRY_GOLD.length][2], walkInType: 'Direct', photos: [] };
+    const visitId = `v-${visits.length + 1}`;
+    visits.push({ id: visitId, branchId: c.branchId, customerId: c.id, broughtGold: false, outcome: 'enquiry', intake, createdAt, createdBy: by });
+    const closed = p.status === 'closed';
     enquiries.push({
       id: `enq-${i + 1}`,
+      enqNo: enqNo(c.branchId),
       branchId: c.branchId,
       customerId: c.id,
       note: ENQUIRY_NOTES[i % ENQUIRY_NOTES.length],
-      followUpDate: p.follow === null ? null : now.add(p.follow, 'day').format('YYYY-MM-DD'),
+      intake,
+      visitId,
+      estimateId: null,
+      followUpDate: p.follow === null ? null : dayjs(createdAt).add(p.follow, 'day').format('YYYY-MM-DD'),
       status: p.status,
+      outcome: closed ? (i % 2 ? 'Not interested' : 'Sold with us') : null,
+      closedAt: closed ? dayjs(createdAt).add(3, 'hour').toISOString() : null,
+      closedBy: closed ? by : null,
       createdAt,
-      createdBy: managerOf(c.branchId),
+      createdBy: by,
     });
-    visits.push({ id: `v-${visits.length + 1}`, branchId: c.branchId, customerId: c.id, broughtGold: false, outcome: 'enquiry', createdAt, createdBy: managerOf(c.branchId) });
   });
 
   // ---------------------------------------------------------------- renewals
   const renewals = [];
   const recoveries = [];
   const renewalPlan = [
-    { d: 0, b: 'br-1', payoff: 185000, status: 'pending' },
-    { d: 1, b: 'br-2', payoff: 92000, status: 'pending' },
-    { d: 0, b: 'br-2', payoff: 64000, status: 'approved' },
-    { d: 3, b: 'br-1', payoff: 120000, status: 'closed' },
-    { d: 6, b: 'br-3', payoff: 240000, status: 'rejected' },
-    { d: 12, b: 'br-2', payoff: 150000, status: 'in_recovery' },
+    { d: 6, b: 'br-1', payoff: 185000, status: 'pending' },
+    { d: 6, b: 'br-2', payoff: 92000, status: 'pending' },
+    { d: 6, b: 'br-2', payoff: 64000, status: 'approved' },
+    { d: 4, b: 'br-1', payoff: 120000, status: 'closed' },
+    { d: 3, b: 'br-3', payoff: 240000, status: 'rejected' },
+    { d: 6, b: 'br-3', payoff: 150000, status: 'in_recovery' },
   ];
   for (const p of renewalPlan) {
     const pool = kycCustomers(p.b);
@@ -399,24 +463,34 @@ export function buildSeed() {
     if (reg) addCash(b.id, at(2, 13, 15), 'out', 'expense', int(400, 1800), 'Stationery and tea', '', managerOf(b.id));
   }
 
-  // close past registers with their exact computed balance
-  for (const reg of registers) {
-    if (!reg.closedAt) continue;
-    const entries = cash.filter((e) => e.branchId === reg.branchId && e.date === reg.date);
-    const bal = entries.reduce((s, e) => s + (e.kind === 'in' ? e.amount : -e.amount), reg.opening);
-    reg.closingCounted = round2(bal);
+  // Carry cash day to day: each register opens with the previous day's closing count. If the locker runs low,
+  // head office sends cash in the morning. Closed registers count exactly their computed balance.
+  for (const b of branches) {
+    let prev = null;
+    for (const reg of registers.filter((g) => g.branchId === b.id).sort((x, y) => x.date.localeCompare(y.date))) {
+      if (prev?.closingCounted != null) reg.opening = prev.closingCounted;
+      if (prev && reg.opening < 800000) {
+        const topUp = Math.ceil((1000000 - reg.opening) / 50000) * 50000;
+        addCash(b.id, dayjs(reg.openedAt).add(10, 'minute').toISOString(), 'in', 'cash_received', topUp, 'Cash sent by head office', '', managerOf(b.id));
+      }
+      if (reg.closedAt) {
+        const entries = cash.filter((e) => e.branchId === reg.branchId && e.date === reg.date);
+        reg.closingCounted = round2(entries.reduce((t, e) => t + (e.kind === 'in' ? e.amount : -e.amount), reg.opening));
+      }
+      prev = reg;
+    }
   }
 
   // ------------------------------------------------------------------ leads
   const leadPlan = [
-    ['new', 0], ['new', 0], ['new', 1], ['contacted', 1], ['contacted', 2], ['hot', 0], ['hot', 2],
-    ['warm', 1], ['warm', 3], ['warm', 5], ['cold', 7], ['cold', 10], ['appointment', 0], ['appointment', 1],
-    ['visited', 2], ['converted', 4], ['converted', 9], ['lost', 12],
+    ['new', 6], ['new', 6], ['new', 5], ['contacted', 5], ['contacted', 4], ['hot', 6], ['hot', 4],
+    ['warm', 5], ['warm', 3], ['warm', 2], ['cold', 1], ['cold', 0], ['appointment', 6], ['appointment', 5],
+    ['visited', 4], ['converted', 3], ['converted', 1], ['lost', 0],
   ];
   const leads = leadPlan.map(([status, d], i) => {
     const branchId = branchPlan[i % 4];
     const staff = users.filter((u) => u.branchId === branchId);
-    const createdAt = at(d + int(0, 3), int(10, 17), int(0, 59));
+    const createdAt = at(d, int(10, 17), int(0, 59));
     return {
       id: `ld-${i + 1}`,
       branchId,
@@ -425,7 +499,7 @@ export function buildSeed() {
       source: pick(['Google', 'Facebook / Instagram', 'Referral', 'Tele-calling', 'Pamphlet', 'Walk-in']),
       status,
       assignedTo: r() < 0.7 ? pick(staff).id : null,
-      appointmentAt: status === 'appointment' ? now.add(d === 0 ? 0 : 1, 'day').hour(d === 0 ? 17 : 11).minute(0).second(0).toISOString() : null,
+      appointmentAt: status === 'appointment' ? dayjs(createdAt).add(d === TODAY ? 0 : 1, 'day').hour(d === TODAY ? 17 : 11).minute(0).second(0).toISOString() : null,
       notes: status === 'lost' ? 'Sold to another buyer' : '',
       customerId: null,
       createdAt,
@@ -436,19 +510,19 @@ export function buildSeed() {
   // ------------------------------------------------------------- attendance
   const attendance = [];
   for (const u of users.filter((x) => x.role !== 'admin')) {
-    for (let d = 14; d >= 0; d--) {
+    for (let d = TODAY; d >= 0; d--) {
       const day = now.subtract(d, 'day');
       if (day.day() === 0) continue;
-      if (d === 0 && u.id === 'u-1') continue; // demo: Pendurthi manager hasn't signed in yet
+      if (d === TODAY && u.id === 'u-1') continue; // demo: Pendurthi manager hasn't signed in yet
       const signIn = at(d, 9, int(15, 50));
-      if (d === 0 && dayjs(signIn).isAfter(now)) continue;
+      if (d === TODAY && dayjs(signIn).isAfter(today)) continue;
       attendance.push({
         id: `att-${attendance.length + 1}`,
         userId: u.id,
         branchId: u.branchId,
         date: key(signIn),
         signIn,
-        signOut: d === 0 ? null : at(d, 18, int(10, 59)),
+        signOut: d === TODAY ? null : at(d, 18, int(10, 59)),
         note: '',
       });
     }
@@ -456,10 +530,10 @@ export function buildSeed() {
 
   // --------------------------------------------------------------- messages
   const messages = [
-    { id: 'm-1', fromBranchId: null, toBranchId: 'all', fromUserId: 'u-admin', subject: 'Gold rate updated for today', body: `Today's 24K cash rate is ₹12,100/g and IMPS rate is ₹12,180/g. Please quote only these rates.`, createdAt: at(0, 9, 5), readBy: ['u-2'] },
-    { id: 'm-2', fromBranchId: 'br-2', toBranchId: null, fromUserId: 'u-2', subject: 'Cash top-up needed', body: 'Expecting two large walk-ins tomorrow. Please arrange an additional ₹5,00,000 for the Gajuwaka branch.', createdAt: at(1, 17, 40), readBy: [] },
-    { id: 'm-3', fromBranchId: 'br-1', toBranchId: 'br-2', fromUserId: 'u-1', subject: 'Customer referred to your branch', body: 'A customer from Kurmannapalem will visit your branch tomorrow morning. Details are in the customer list.', createdAt: at(2, 15, 20), readBy: ['u-2'] },
-    { id: 'm-4', fromBranchId: null, toBranchId: 'all', fromUserId: 'u-admin', subject: 'KYC reminder', body: 'PAN is mandatory for any bill above ₹2,00,000. Bills without PAN will not be approved.', createdAt: at(6, 10, 0), readBy: ['u-1', 'u-2', 'u-3'] },
+    { id: 'm-1', fromBranchId: null, toBranchId: 'all', fromUserId: 'u-admin', subject: 'Gold rate updated for today', body: `Today's 24K cash rate is ₹12,100/g and IMPS rate is ₹12,180/g. Please quote only these rates.`, createdAt: at(TODAY, 9, 5), readBy: ['u-2'] },
+    { id: 'm-2', fromBranchId: 'br-2', toBranchId: null, fromUserId: 'u-2', subject: 'Cash top-up needed', body: 'Expecting two large walk-ins tomorrow. Please arrange an additional ₹5,00,000 for the Gajuwaka branch.', createdAt: at(TODAY, 8, 40), readBy: [] },
+    { id: 'm-3', fromBranchId: 'br-1', toBranchId: 'br-2', fromUserId: 'u-1', subject: 'Customer referred to your branch', body: 'A customer from Kurmannapalem will visit your branch tomorrow morning. Details are in the customer list.', createdAt: at(TODAY, 8, 20), readBy: ['u-2'] },
+    { id: 'm-4', fromBranchId: null, toBranchId: 'all', fromUserId: 'u-admin', subject: 'KYC reminder', body: 'PAN is mandatory for any bill above ₹2,00,000. Bills without PAN will not be approved.', createdAt: at(TODAY, 8, 0), readBy: ['u-1', 'u-2', 'u-3'] },
   ];
 
   // last visit per customer

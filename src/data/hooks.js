@@ -3,6 +3,25 @@ import { useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
 import { notifications } from '@mantine/notifications';
 import { list } from './api';
 import { COMPANY, ORNAMENT_TYPES } from '../config';
+import { rateSummary } from '../lib/rates';
+import { todayKey } from '../lib/format';
+import { REMOTE } from './remote';
+
+// Who is signed in (set by AuthContext). Only the super admin may know the super admin account exists:
+// for everyone else it shows up as "Head office" and is left out of user lists.
+let viewer = null;
+export const setViewer = (u) => {
+  viewer = u;
+};
+const isSuper = (u) => u?.role === 'admin' && !u?.gstOnly;
+const masked = new WeakMap();
+function maskUsers(rows) {
+  if (isSuper(viewer) || !rows.some(isSuper)) return rows;
+  if (!masked.has(rows)) {
+    masked.set(rows, rows.map((u) => (isSuper(u) ? { ...u, name: 'Head office', username: 'headoffice', phone: '', email: '', gstOnly: true, hidden: true } : u)));
+  }
+  return masked.get(rows);
+}
 
 /**
  * Loads one or more collections.
@@ -10,11 +29,16 @@ import { COMPANY, ORNAMENT_TYPES } from '../config';
  */
 export function useData(...names) {
   const results = useQueries({
-    queries: names.map((name) => ({ queryKey: [name], queryFn: () => list(name), staleTime: Infinity })),
+    // Live database: refresh every minute and when the app comes back to the front, so other branches' work shows up.
+    queries: names.map((name) => ({
+      queryKey: [name],
+      queryFn: () => list(name),
+      ...(REMOTE ? { staleTime: 20_000, refetchInterval: 60_000, refetchOnWindowFocus: true } : { staleTime: Infinity }),
+    })),
   });
   const out = { loading: results.some((r) => r.isPending), error: results.find((r) => r.error)?.error ?? null };
   names.forEach((name, i) => {
-    out[name] = results[i].data ?? [];
+    out[name] = name === 'users' ? maskUsers(results[i].data ?? []) : results[i].data ?? [];
   });
   return out;
 }
@@ -29,8 +53,7 @@ export function useAction(fn, { success } = {}) {
   const m = useMutation({
     mutationFn: (args) => fn(...args),
     onSuccess: (result) => {
-      // Refresh app data, but don't re-fetch live market rates on every save.
-      qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'market-rates' });
+      qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'photo' }); // photos never change
       const msg = typeof success === 'function' ? success(result) : success;
       if (msg) notifications.show({ color: 'green', title: 'Done', message: msg });
     },
@@ -54,11 +77,12 @@ export function useAction(fn, { success } = {}) {
 export function useStorageSync() {
   const qc = useQueryClient();
   useEffect(() => {
+    if (REMOTE) return undefined;
     let timer;
     const onStorage = (e) => {
-      if (!e.key?.startsWith('ngcrm:') || e.key === 'ngcrm:session' || e.key === 'ngcrm:market-history') return;
+      if (!e.key?.startsWith('ngcrm:') || e.key === 'ngcrm:session') return;
       clearTimeout(timer);
-      timer = setTimeout(() => qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'market-rates' }), 150);
+      timer = setTimeout(() => qc.invalidateQueries(), 150);
     };
     window.addEventListener('storage', onStorage);
     return () => {
@@ -85,4 +109,10 @@ export function useOrnamentNames(current) {
     : ORNAMENT_TYPES;
   // Keep a value that was picked before the ornament was switched off, so old rows still show it.
   return current && !names.includes(current) ? [...names, current] : names;
+}
+
+/** Today's gold rate as set by head office (see lib/rates.js): { rate, isToday, previous, change, loading }. */
+export function useTodayRate() {
+  const { rates, loading } = useData('rates');
+  return { ...rateSummary(rates, todayKey()), loading };
 }

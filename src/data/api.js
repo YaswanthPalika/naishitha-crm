@@ -2,6 +2,7 @@
 // functions with fetch() calls — the rest of the app stays the same.
 
 import { readAll, writeAll, newId } from './db';
+import { REMOTE, listRemote } from './remote';
 
 const LATENCY = 120;
 export const sleep = (ms = LATENCY) => new Promise((res) => setTimeout(res, ms));
@@ -9,6 +10,7 @@ export const sleep = (ms = LATENCY) => new Promise((res) => setTimeout(res, ms))
 const clone = (v) => (typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v)));
 
 export async function list(name) {
+  if (REMOTE) return listRemote(name);
   await sleep();
   return clone(readAll(name));
 }

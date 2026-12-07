@@ -1,8 +1,9 @@
 // Gold purchase ("sale") maths shared by the walk-in screen, admin approvals and services.
-// Amount per ornament = net weight × purity% × rate per gram (24K).
+// Amount per ornament = net weight × purity% × rate per gram (24K). 24K counts as 100% of the rate set.
 
 import { GST_PCT, KARATS, LTV_BANDS } from '../config';
 import { round2, round3 } from './format';
+import { rateShare } from './rates';
 
 const num = (v) => (v === '' || v == null ? 0 : Number(v) || 0);
 
@@ -24,7 +25,7 @@ export function blankRow(rate, extra = {}) {
 }
 
 export const rowNet = (r) => round3(Math.max(0, num(r.gross) - num(r.stone)));
-export const rowFactor = (r) => rowNet(r) * (num(r.purity) / 100); // grams of pure gold
+export const rowFactor = (r) => rowNet(r) * (rateShare(num(r.purity)) / 100); // gold grams priced at the 24K rate
 export const rowAmount = (r) => round2(rowFactor(r) * num(r.rate));
 
 /** Problems with one row, or null when it is fine. Empty rows are ignored by the caller. */
@@ -86,7 +87,7 @@ export function blankPledge(extra = {}) {
 /** Gold in pledge: release amount and loan-to-value check from the pledge slip. */
 export function pledgeCalc(p = {}, rate24 = 0) {
   const release = round2(num(p.principal) + num(p.interest));
-  const goldValue = round2(num(p.gross) * (num(p.purity) / 100) * num(rate24));
+  const goldValue = round2(num(p.gross) * (rateShare(num(p.purity)) / 100) * num(rate24));
   const exposure = release;
   const ltv = goldValue > 0 ? round2((exposure / goldValue) * 100) : null;
   const band = ltv == null ? null : LTV_BANDS.find((b) => ltv <= b.max);

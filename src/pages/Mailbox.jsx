@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Badge, Box, Button, Grid, Group, Modal, Select, Stack, Tabs, Text, TextInput, Textarea, UnstyledButton } from '@mantine/core';
-import { IconInbox, IconMailOpened, IconPencil, IconSend } from '@tabler/icons-react';
+import { IconBuildingStore, IconInbox, IconMailOpened, IconPencil, IconSend } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
 import { useAction, useData } from '../data/hooks';
 import { markMessageRead, sendMessage } from '../data/services';
@@ -8,12 +8,12 @@ import { fmtDateTime, fromNow } from '../lib/format';
 import { isInbox } from '../components/useAlerts';
 import { Empty, PageHeader, SectionCard } from '../components/ui';
 
-function MessageList({ messages, user, label, onOpen }) {
+function MessageList({ messages, user, label, onOpen, showUnread = true }) {
   if (!messages.length) return <Empty icon={IconInbox} title="No messages" />;
   return (
     <Stack gap={0}>
       {messages.map((m) => {
-        const unread = !m.readBy.includes(user.id);
+        const unread = showUnread && !m.readBy.includes(user.id);
         return (
           <UnstyledButton key={m.id} onClick={() => onOpen(m)} px="lg" py="sm" style={{ borderBottom: '1px solid var(--mantine-color-default-border)' }}>
             <Group justify="space-between" wrap="nowrap" align="flex-start">
@@ -34,11 +34,12 @@ function MessageList({ messages, user, label, onOpen }) {
 }
 
 export default function Mailbox() {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, branchId: scopeBranch } = useAuth();
   const d = useData('messages', 'branches', 'users');
   const send = useAction(sendMessage, { success: 'Message sent' });
   const markRead = useAction(markMessageRead);
-  const [to, setTo] = useState(isAdmin ? 'all' : 'ho');
+  // Head office with a branch picked in the header writes to that branch by default.
+  const [to, setTo] = useState(isAdmin ? scopeBranch ?? 'all' : 'ho');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [open, setOpen] = useState(null);
@@ -47,12 +48,14 @@ export default function Mailbox() {
   const userById = useMemo(() => Object.fromEntries(d.users.map((u) => [u.id, u])), [d.users]);
   const sorted = [...d.messages].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const inbox = sorted.filter((m) => isInbox(m, user));
-  const sent = sorted.filter((m) => m.fromUserId === user.id);
+  // Head office: everything they sent (either head office login) and branch-to-branch traffic, for oversight.
+  const sent = sorted.filter((m) => (isAdmin ? m.fromBranchId === null : m.fromUserId === user.id));
+  const between = isAdmin ? sorted.filter((m) => m.fromBranchId !== null && m.toBranchId !== null && (!scopeBranch || m.fromBranchId === scopeBranch || m.toBranchId === scopeBranch)) : [];
   const placeName = (id) => (id === null ? 'Head office' : id === 'all' ? 'All branches' : branchById[id]?.name ?? '—');
 
   const recipients = [
     ...(isAdmin ? [{ value: 'all', label: 'All branches' }] : [{ value: 'ho', label: 'Head office' }]),
-    ...d.branches.filter((b) => b.active && b.id !== user.branchId).map((b) => ({ value: b.id, label: `${b.name} branch` })),
+    ...d.branches.filter((b) => (b.active || b.id === to) && b.id !== user.branchId).map((b) => ({ value: b.id, label: `${b.name} branch` })),
   ];
 
   const openMessage = (m) => {
@@ -64,7 +67,7 @@ export default function Mailbox() {
     <>
       <PageHeader title="Mailbox" subtitle="Messages between branches and head office." />
       <Grid gutter="lg">
-        <Grid.Col span={{ base: 12, md: 5 }}>
+        <Grid.Col span={{ base: 12, md: 5 }} order={{ base: 2, md: 1 }}>
           <SectionCard title="Compose" icon={IconPencil}>
             <Stack>
               <Select label="To" data={recipients} value={to} onChange={setTo} />
@@ -88,7 +91,7 @@ export default function Mailbox() {
             </Stack>
           </SectionCard>
         </Grid.Col>
-        <Grid.Col span={{ base: 12, md: 7 }}>
+        <Grid.Col span={{ base: 12, md: 7 }} order={{ base: 1, md: 2 }}>
           <SectionCard padding={0}>
             <Tabs defaultValue="inbox">
               <Tabs.List px="md">
@@ -96,13 +99,19 @@ export default function Mailbox() {
                   Inbox
                 </Tabs.Tab>
                 <Tabs.Tab value="sent" leftSection={<IconSend size={16} />}>Sent</Tabs.Tab>
+                {isAdmin && <Tabs.Tab value="between" leftSection={<IconBuildingStore size={16} />}>Between branches</Tabs.Tab>}
               </Tabs.List>
               <Tabs.Panel value="inbox">
                 <MessageList messages={inbox} user={user} label={(m) => `From ${placeName(m.fromBranchId)} (${userById[m.fromUserId]?.name ?? '—'})`} onOpen={openMessage} />
               </Tabs.Panel>
               <Tabs.Panel value="sent">
-                <MessageList messages={sent} user={user} label={(m) => `To ${placeName(m.toBranchId)}`} onOpen={setOpen} />
+                <MessageList messages={sent} user={user} showUnread={false} label={(m) => `To ${placeName(m.toBranchId)}${isAdmin && m.fromUserId !== user.id ? ` · by ${userById[m.fromUserId]?.name ?? '—'}` : ''}`} onOpen={setOpen} />
               </Tabs.Panel>
+              {isAdmin && (
+                <Tabs.Panel value="between">
+                  <MessageList messages={between} user={user} showUnread={false} label={(m) => `${placeName(m.fromBranchId)} → ${placeName(m.toBranchId)} (${userById[m.fromUserId]?.name ?? '—'})`} onOpen={setOpen} />
+                </Tabs.Panel>
+              )}
             </Tabs>
           </SectionCard>
         </Grid.Col>

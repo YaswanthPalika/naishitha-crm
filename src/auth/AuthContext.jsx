@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useData } from '../data/hooks';
+import { setViewer, useData } from '../data/hooks';
 import { readAll } from '../data/db';
 import * as services from '../data/services';
 import { can as canDo } from './permissions';
+import { REMOTE, savedUser, saveSession, clearSession, setSignedOutHandler } from '../data/remote';
 
 const SESSION_KEY = 'ngcrm:session';
 const SCOPE_KEY = 'ngcrm:scope';
@@ -14,6 +15,7 @@ export const SIGNED_OUT_KEY = 'ngcrm:signed-out';
 const AuthContext = createContext(null);
 
 function readSession() {
+  if (REMOTE) return savedUser();
   try {
     const id = localStorage.getItem(SESSION_KEY);
     return id ? readAll('users').find((u) => u.id === id && u.active) ?? null : null;
@@ -32,13 +34,17 @@ export function AuthProvider({ children }) {
       return null;
     }
   });
+  // Set who is looking before loading users, so masking is decided for the right person.
+  setViewer(sessionUser);
   const { users, branches } = useData('users', 'branches');
 
-  // Keep the signed-in user in sync with edits made by an admin.
-  const liveUser = users.find((u) => u.id === sessionUser?.id) ?? sessionUser;
+  // Keep the signed-in user in sync with edits made by an admin (never use a masked copy of yourself).
+  const found = users.find((u) => u.id === sessionUser?.id);
+  const liveUser = found && !found.hidden ? found : sessionUser;
   const user = liveUser?.active ? liveUser : null;
 
   const logout = useCallback(() => {
+    clearSession();
     try {
       localStorage.removeItem(SESSION_KEY);
       sessionStorage.setItem(SIGNED_OUT_KEY, '1');
@@ -53,8 +59,23 @@ export function AuthProvider({ children }) {
     if (sessionUser && liveUser && !liveUser.active) logout();
   }, [sessionUser, liveUser, logout]);
 
+  // Live database: the server rejected the session (expired, password changed, account switched off).
+  useEffect(() => {
+    setSignedOutHandler(() => {
+      setSessionUser(null);
+      qc.clear();
+    });
+  }, [qc]);
+
   const login = useCallback(async (username, password) => {
-    const u = await services.login(username, password);
+    let u;
+    if (REMOTE) {
+      const res = await services.login(username, password);
+      saveSession(res.token, res.user);
+      u = res.user;
+    } else {
+      u = await services.login(username, password);
+    }
     try {
       localStorage.setItem(SESSION_KEY, u.id);
       sessionStorage.removeItem(SIGNED_OUT_KEY);

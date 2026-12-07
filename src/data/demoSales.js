@@ -3,6 +3,7 @@
 // browsers that have older demo data.
 
 import dayjs from 'dayjs';
+import { rateShare } from '../lib/rates';
 import { blankPledge, purityFor, saleSummary } from '../lib/saleCalc';
 
 /** A small placeholder "photo" (SVG) so the photo grids have something to show. */
@@ -121,8 +122,8 @@ export function buildDemoSales({ customers, branches, rates, users, existingSale
     const isPledge = sp.txnModel === 'pledge_release';
     const items = sp.items(isPledge ? rate24 : priced(rate24, sp.margin));
     // Margin is what the branch keeps: the gold value at the full rate minus its offer.
-    const fullValue = items.reduce((t, r) => t + Math.max(0, r.gross - r.stone) * (r.purity / 100) * rate24, 0);
-    const offerValue = items.reduce((t, r) => t + Math.max(0, r.gross - r.stone) * (r.purity / 100) * r.rate, 0);
+    const fullValue = items.reduce((t, r) => t + Math.max(0, r.gross - r.stone) * (rateShare(r.purity) / 100) * rate24, 0);
+    const offerValue = items.reduce((t, r) => t + Math.max(0, r.gross - r.stone) * (rateShare(r.purity) / 100) * r.rate, 0);
     const pricedItems = isPledge ? items : items.map((r) => ({ ...r, rate: rate24 }));
     const marginAmount = isPledge ? 0 : Math.round((fullValue - offerValue) * 100) / 100;
     const base = {

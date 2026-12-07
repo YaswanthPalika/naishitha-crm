@@ -10,7 +10,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { useData } from '../../data/hooks';
 import { billsFor, inScope } from '../../data/selectors';
 import { downloadCsv, fmtDate, fmtDateTime, grams, inr, todayKey } from '../../lib/format';
-import { ROLE_LABEL, TXN_TYPES, payoutLabel, roleOf } from '../../config';
+import { TXN_TYPES, payoutLabel, roleLabel } from '../../config';
 import { DataTable } from '../../components/DataTable';
 import { Empty, PageHeader, SectionCard, StatCard } from '../../components/ui';
 
@@ -44,7 +44,7 @@ function TotalsRow({ cells }) {
 }
 
 export default function Reports() {
-  const { branchId, branch, gstOnly } = useAuth();
+  const { user, branchId, branch, gstOnly } = useAuth();
   const d = useData('transactions', 'visits', 'customers', 'branches', 'users');
   const [range, setRange] = useState([todayKey(), todayKey()]);
   const [tab, setTab] = useState('daily');
@@ -122,7 +122,7 @@ export default function Reports() {
     } else if (tab === 'staff') {
       downloadCsv(`staff-performance-${fileRange}.csv`, [
         ['Staff', 'Role', 'Branch', 'Walk-ins', 'Bills', 'Gold (g)', 'Payout'],
-        ...r.staff.map((s) => [s.user?.name ?? '—', ROLE_LABEL[roleOf(s.user)] ?? '', branchById[s.user?.branchId]?.name ?? 'Head office', s.walkIns, s.bills, s.gold.toFixed(3), s.payout.toFixed(2)]),
+        ...r.staff.map((s) => [s.user?.name ?? '—', roleLabel(s.user, user), branchById[s.user?.branchId]?.name ?? 'Head office', s.walkIns, s.bills, s.gold.toFixed(3), s.payout.toFixed(2)]),
       ]);
     } else {
       downloadCsv(`daily-summary-${fileRange}.csv`, [
@@ -139,7 +139,7 @@ export default function Reports() {
     <>
       <PageHeader
         title="Reports"
-        subtitle={`${branch ? `${branch.name} branch` : 'All branches'} · ${rangeText}${gstOnly ? ' · GST bills only' : ''}`}
+        subtitle={`${branch ? `${branch.name} branch` : 'All branches'} · ${rangeText}`}
         actions={
           <Group gap="xs" className="no-print">
             <Button variant="default" leftSection={<IconDownload size={16} />} onClick={exportCsv}>
@@ -337,7 +337,7 @@ export default function Reports() {
                       </>
                     ),
                   },
-                  { key: 'role', header: 'Role', mobile: 'badge', render: (s) => <Badge color="gray">{ROLE_LABEL[roleOf(s.user)] ?? '—'}</Badge> },
+                  { key: 'role', header: 'Role', mobile: 'badge', render: (s) => <Badge color="gray">{roleLabel(s.user, user)}</Badge> },
                   { key: 'walkIns', header: 'Walk-ins', align: 'right', sort: (s) => s.walkIns, render: (s) => <span className="num">{s.walkIns}</span> },
                   { key: 'bills', header: 'Bills', align: 'right', sort: (s) => s.bills, render: (s) => <span className="num">{s.bills}</span> },
                   { key: 'gold', header: 'Gold', align: 'right', sort: (s) => s.gold, render: (s) => <span className="num">{grams(s.gold)}</span> },

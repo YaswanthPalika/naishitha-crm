@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import dayjs from 'dayjs';
-import { ActionIcon, Anchor, Badge, Button, Card, Collapse, Group, Select, SimpleGrid, Stack, Text, TextInput, Textarea, Tooltip } from '@mantine/core';
+import { ActionIcon, Anchor, Badge, Button, Card, Collapse, Group, Menu, Select, SimpleGrid, Stack, Text, TextInput, Textarea, Tooltip } from '@mantine/core';
 import { DatePickerInput } from '@mantine/dates';
 import { useDisclosure, useMediaQuery } from '@mantine/hooks';
 import { modals } from '@mantine/modals';
 import {
-  IconAdjustmentsHorizontal, IconCalendar, IconCircleCheck, IconCoins, IconDownload, IconEye, IconFileDollar, IconPrinter, IconScale, IconSearch, IconX,
+  IconAdjustmentsHorizontal, IconCalendar, IconCircleCheck, IconCoins, IconDots, IconDownload, IconEye, IconFileDollar, IconPrinter, IconScale, IconSearch, IconX,
 } from '@tabler/icons-react';
 import { useAuth } from '../../auth/AuthContext';
 import { useAction, useData } from '../../data/hooks';
@@ -147,7 +147,7 @@ export default function Bills() {
     <>
       <PageHeader
         title="Bills"
-        subtitle={gstOnly ? 'GST bills generated across branches.' : 'Every generated bill. Accounts close bills here once the payment is checked.'}
+        subtitle="Every generated bill. Accounts close bills here once the payment is checked."
         actions={
           <Button variant="default" leftSection={<IconDownload size={16} />} onClick={exportCsv} disabled={!rows.length}>
             Export CSV
@@ -187,30 +187,23 @@ export default function Bills() {
           <DataTable
             loading={d.loading}
             rows={rows}
-            minWidth={1150}
+            minWidth={900}
             pageSize={20}
             initialSort={{ key: 'date', dir: 'desc' }}
             empty={<Empty icon={IconFileDollar} title="No bills for this filter" description="Try clearing the filters." />}
             columns={[
-              { key: 'bill', header: 'Bill #', mobile: 'title', sort: (t) => t.billNo, render: (t) => <Text className="mono" fw={600}>{t.billNo}</Text> },
               {
-                key: 'status',
-                header: 'Status',
-                mobile: 'badge',
-                render: (t) =>
-                  t.status === 'cancelled' ? (
-                    <Tooltip label={t.cancelReason || 'Cancelled'} multiline w={240}>
-                      <Badge color="gray">Cancelled</Badge>
-                    </Tooltip>
-                  ) : t.closedAt ? (
-                    <Tooltip label={`Closed ${fmtDateTime(t.closedAt)}`}>
-                      <Badge color="green" leftSection={<IconCircleCheck size={12} />}>Closed</Badge>
-                    </Tooltip>
-                  ) : (
-                    <Badge color="blue">Paid · open</Badge>
-                  ),
+                key: 'date',
+                header: 'Bill',
+                mobile: 'title',
+                sort: (t) => t.createdAt,
+                render: (t) => (
+                  <div>
+                    <Text size="sm" className="mono" fw={700}>{t.billNo}</Text>
+                    <Text size="xs" c="dimmed">{dayjs(t.createdAt).format('DD MMM · hh:mm A')}</Text>
+                  </div>
+                ),
               },
-              { key: 'date', header: 'Date', sort: (t) => t.createdAt, render: (t) => dayjs(t.createdAt).format('DD MMM YYYY') },
               {
                 key: 'customer',
                 header: 'Customer',
@@ -222,47 +215,63 @@ export default function Bills() {
                   </div>
                 ),
               },
-              { key: 'branch', header: 'Branch', hidden: !!branchFilter, sort: (t) => branchById[t.branchId]?.name, render: (t) => branchById[t.branchId]?.name ?? '—' },
-              { key: 'type', header: 'Type', render: (t) => <Badge color={t.type === 'gold_in_hand' ? 'teal' : 'indigo'}>{TXN_TYPES[t.type]}</Badge> },
-              { key: 'net', header: 'Net wt', align: 'right', sort: (t) => t.netWeight, render: (t) => <span className="num">{grams(t.netWeight)}</span> },
+              { key: 'branch', header: 'Branch', hidden: !!branchFilter, sort: (t) => branchById[t.branchId]?.name, render: (t) => <Text size="sm">{branchById[t.branchId]?.name ?? '—'}</Text> },
+              { key: 'type', header: 'Type', render: (t) => <Badge variant="light" color={t.type === 'gold_in_hand' ? 'teal' : 'indigo'}>{TXN_TYPES[t.type]}</Badge> },
+              { key: 'net', header: 'Net wt', align: 'right', sort: (t) => t.netWeight, render: (t) => <Text size="sm" className="num">{grams(t.netWeight)}</Text> },
               {
                 key: 'amount',
                 header: 'Amount',
                 align: 'right',
                 sort: (t) => t.amount,
-                render: (t) => <Text size="sm" fw={700} className="num" td={t.status === 'cancelled' ? 'line-through' : undefined}>{inr(t.amount)}</Text>,
+                render: (t) => (
+                  <div>
+                    <Text size="sm" fw={700} className="num" td={t.status === 'cancelled' ? 'line-through' : undefined}>{inr(t.amount)}</Text>
+                    <Text size="xs" c="dimmed">{t.cashAmount > 0 && t.accountAmount > 0 ? 'Cash + IMPS' : t.cashAmount > 0 ? 'Cash' : 'IMPS'}</Text>
+                  </div>
+                ),
               },
-              { key: 'cash', header: 'Cash', align: 'right', render: (t) => <span className="num">{inr(t.cashAmount)}</span> },
-              { key: 'imps', header: 'IMPS / account', align: 'right', render: (t) => <span className="num">{inr(t.accountAmount)}</span> },
-              { key: 'generated', header: 'Generated at', mobile: false, sort: (t) => t.createdAt, render: (t) => <Text size="sm" c="dimmed">{dayjs(t.createdAt).format('hh:mm A')}</Text> },
+              {
+                key: 'status',
+                header: 'Status',
+                mobile: 'badge',
+                render: (t) =>
+                  t.status === 'cancelled' ? (
+                    <Tooltip label={t.cancelReason || 'Cancelled'} multiline w={240}>
+                      <Badge color="gray" variant="light">Cancelled</Badge>
+                    </Tooltip>
+                  ) : t.closedAt ? (
+                    <Tooltip label={`Closed ${fmtDateTime(t.closedAt)}`}>
+                      <Badge color="green" variant="light">Closed</Badge>
+                    </Tooltip>
+                  ) : (
+                    <Badge color="blue" variant="light">Paid</Badge>
+                  ),
+              },
               {
                 key: 'actions',
                 header: '',
                 align: 'right',
                 render: (t) => (
                   <Group gap={6} justify="flex-end" wrap="nowrap">
-                    <Tooltip label="Open invoice">
-                      <ActionIcon variant="light" size="lg" component="a" href={`/print/bill/${t.id}`} target="_blank" aria-label="Open invoice">
+                    <Tooltip label="View invoice (type, weights, cash / IMPS split)">
+                      <ActionIcon variant="light" size="lg" component="a" href={`/print/bill/${t.id}`} target="_blank" aria-label="View invoice">
                         <IconEye size={16} />
                       </ActionIcon>
                     </Tooltip>
-                    <Tooltip label="Print">
-                      <ActionIcon variant="default" size="lg" component="a" href={`/print/bill/${t.id}?print=1`} target="_blank" aria-label="Print bill">
-                        <IconPrinter size={16} />
-                      </ActionIcon>
-                    </Tooltip>
-                    {t.status === 'paid' && !t.closedAt && (
-                      <Button size="xs" variant="light" color="green" leftSection={<IconCircleCheck size={14} />} onClick={() => askClose(t)}>
-                        Close
-                      </Button>
-                    )}
-                    {t.status === 'paid' && (
-                      <Tooltip label="Cancel bill">
-                        <ActionIcon variant="light" color="red" size="lg" onClick={() => setCancelling(t)} aria-label="Cancel bill">
-                          <IconX size={16} />
-                        </ActionIcon>
-                      </Tooltip>
-                    )}
+                    <Menu position="bottom-end" withinPortal>
+                      <Menu.Target>
+                        <ActionIcon variant="default" size="lg" aria-label="More actions"><IconDots size={16} /></ActionIcon>
+                      </Menu.Target>
+                      <Menu.Dropdown>
+                        <Menu.Item leftSection={<IconPrinter size={16} />} component="a" href={`/print/bill/${t.id}?print=1`} target="_blank">Print</Menu.Item>
+                        {t.status === 'paid' && !t.closedAt && (
+                          <Menu.Item leftSection={<IconCircleCheck size={16} />} color="green" onClick={() => askClose(t)}>Mark closed</Menu.Item>
+                        )}
+                        {t.status === 'paid' && (
+                          <Menu.Item leftSection={<IconX size={16} />} color="red" onClick={() => setCancelling(t)}>Cancel bill</Menu.Item>
+                        )}
+                      </Menu.Dropdown>
+                    </Menu>
                   </Group>
                 ),
               },

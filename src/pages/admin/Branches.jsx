@@ -6,8 +6,8 @@ import { IconBuildingStore, IconDots, IconEdit, IconEye, IconPlayerPause, IconPl
 import { useAuth } from '../../auth/AuthContext';
 import { useAction, useData } from '../../data/hooks';
 import { createBranch, setBranchActive, updateBranch } from '../../data/services';
-import { billsFor, isToday, registerSummary } from '../../data/selectors';
-import { fmtDate, inr, todayKey } from '../../lib/format';
+import { billsFor, isToday, hiddenBillNos, registerView } from '../../data/selectors';
+import { fmtDate, fyYear, inr, todayKey } from '../../lib/format';
 import { digits, isGstin, isMobile } from '../../lib/validators';
 import { DataTable } from '../../components/DataTable';
 import { Empty, FormModal, PageHeader, SectionCard } from '../../components/ui';
@@ -25,6 +25,7 @@ function BranchModal({ branch, onClose }) {
   const form = useForm({
     initialValues: {
       code: branch?.code ?? suggestCode(branches),
+      shortCode: branch?.shortCode ?? '',
       name: branch?.name ?? '',
       address: branch?.address ?? '',
       city: branch?.city ?? '',
@@ -39,12 +40,13 @@ function BranchModal({ branch, onClose }) {
     },
     validate: {
       code: (v) => (/^[A-Z0-9]{3,8}$/.test(v) ? null : '3–8 capital letters or digits'),
+      shortCode: (v) => (!/^[A-Z]{3}$/.test(v) ? 'Exactly 3 letters, e.g. PND' : branches.some((b) => b.shortCode === v && b.id !== branch?.id) ? 'Already used by another branch' : null),
       name: (v) => (v.trim() ? null : 'Required'),
       city: (v) => (v.trim() ? null : 'Required'),
       gstin: (v) => (!v || isGstin(v) ? null : 'Not a valid GSTIN'),
       managerName: (v, a) => (a.withManager && !v.trim() ? 'Required' : null),
       managerUsername: (v, a) => (a.withManager && !/^[a-z0-9._-]{3,30}$/.test(v) ? '3–30 lowercase letters, digits, . _ -' : null),
-      managerPassword: (v, a) => (a.withManager && v.length < 6 ? 'At least 6 characters' : null),
+      managerPassword: (v, a) => (a.withManager && v.length < 8 ? 'At least 8 characters' : null),
       managerPhone: (v, a) => (a.withManager && v && !isMobile(v) ? 'Not a valid mobile' : null),
     },
   });
@@ -53,7 +55,7 @@ function BranchModal({ branch, onClose }) {
     <FormModal onClose={onClose} title={branch ? `Edit ${branch.name}` : 'Add branch'}>
       <form
         onSubmit={form.onSubmit(async (v) => {
-          const data = { code: v.code, name: v.name, address: v.address, city: v.city, state: v.state, gstin: v.gstin, phone: v.phone };
+          const data = { code: v.code, shortCode: v.shortCode, name: v.name, address: v.address, city: v.city, state: v.state, gstin: v.gstin, phone: v.phone };
           const ok = branch
             ? await update.run(branch.id, data, user)
             : await create.run({ ...data, manager: v.withManager ? { name: v.managerName, username: v.managerUsername, password: v.managerPassword, phone: v.managerPhone } : null }, user);
@@ -64,9 +66,18 @@ function BranchModal({ branch, onClose }) {
           <SimpleGrid cols={{ base: 1, sm: 2 }}>
             <TextInput label="Branch name" withAsterisk placeholder="e.g. Anakapalli" {...form.getInputProps('name')} />
             <TextInput
+              label="Short name"
+              withAsterisk
+              placeholder="e.g. PND"
+              maxLength={3}
+              description={`In bill numbers: NSG/${form.values.shortCode || 'PND'}${fyYear()}/01`}
+              {...form.getInputProps('shortCode')}
+              onChange={(e) => form.setFieldValue('shortCode', e.currentTarget.value.replace(/[^a-zA-Z]/g, '').toUpperCase())}
+            />
+            <TextInput
               label="Branch code"
               withAsterisk
-              description="Used in bill and estimate numbers"
+              description="Used in estimate numbers"
               {...form.getInputProps('code')}
               onChange={(e) => form.setFieldValue('code', e.currentTarget.value.toUpperCase())}
             />
@@ -82,8 +93,8 @@ function BranchModal({ branch, onClose }) {
             <TextInput label="Phone" {...form.getInputProps('phone')} />
           </SimpleGrid>
           <TextInput label="Address" {...form.getInputProps('address')} />
-          {branch && branch.code !== form.values.code && (
-            <Text size="xs" c="orange">Changing the code only affects new bills. Existing bill numbers stay the same.</Text>
+          {branch?.shortCode && branch.shortCode !== form.values.shortCode && (
+            <Text size="xs" c="orange">The short name can only change while this branch has no bills.</Text>
           )}
 
           {!branch && (
@@ -127,7 +138,7 @@ export default function Branches() {
         customers: d.customers.filter((c) => c.branchId === b.id).length,
         today: txns.filter((t) => isToday(t.createdAt)).reduce((s, t) => s + t.amount, 0),
         gold: txns.reduce((s, t) => s + (t.netWeight || 0), 0),
-        cash: registerSummary(d.registers, d.cash, b.id, todayKey()).balance,
+        cash: registerView(d.registers, d.cash, b.id, todayKey(), hiddenBillNos(d.transactions, gstOnly)).balance,
       };
     }
     return m;
@@ -149,7 +160,7 @@ export default function Branches() {
           initialSort={{ key: 'code', dir: 'asc' }}
           empty={<Empty icon={IconBuildingStore} title="No branches yet" />}
           columns={[
-            { key: 'code', header: 'Code', mobile: false, sort: (b) => b.code, render: (b) => <Text className="mono" fw={600}>{b.code}</Text> },
+            { key: 'code', header: 'Code', mobile: false, sort: (b) => b.code, render: (b) => <><Text className="mono" fw={600}>{b.code}</Text><Text size="xs" c="dimmed" className="mono">{b.shortCode ?? '—'}</Text></> },
             {
               key: 'name',
               header: 'Branch',
@@ -157,7 +168,7 @@ export default function Branches() {
               sort: (b) => b.name,
               render: (b) => (
                 <>
-                  <Text size="sm" fw={500}>{b.name} <Text span size="xs" c="dimmed" className="mono">{b.code}</Text></Text>
+                  <Text size="sm" fw={500}>{b.name} <Text span size="xs" c="dimmed" className="mono">{b.shortCode ?? b.code}</Text></Text>
                   <Text size="xs" c="dimmed">{[b.city, b.state].filter(Boolean).join(', ')}</Text>
                 </>
               ),

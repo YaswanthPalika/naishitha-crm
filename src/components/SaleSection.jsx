@@ -370,7 +370,7 @@ export function SaleSection({ sale, customer, beforeSubmit, onNext, onCustomerEr
         try {
           await submitSale(sale.id, d, user);
           setErrors({});
-          qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'market-rates' });
+          qc.invalidateQueries();
           notifications.show({ color: 'green', title: 'Done', message: 'Sent to head office for approval' });
         } catch (err) {
           notifications.show({ color: 'red', title: 'Could not complete', message: err.message, autoClose: 6000 });
@@ -408,7 +408,7 @@ export function SaleSection({ sale, customer, beforeSubmit, onNext, onCustomerEr
     const has = d.docs?.[doc.key]?.length > 0;
     return (
       <Paper key={doc.key} withBorder p="xs" radius="md" className="doc-row" data-done={has || undefined}>
-        <Group justify="space-between" wrap="nowrap" align="flex-start" gap="sm">
+        <Group justify="space-between" align="flex-start" gap="sm">
           <Group gap={6} wrap="nowrap" mt={4}>
             {doc.kind === 'video' ? <IconVideo size={15} /> : <IconId size={15} />}
             <Text size="sm" fw={500}>
@@ -417,7 +417,7 @@ export function SaleSection({ sale, customer, beforeSubmit, onNext, onCustomerEr
             </Text>
             {has && <Badge size="xs" color="green">Uploaded</Badge>}
           </Group>
-          <Box w={{ base: 150, sm: 200 }}>
+          <Box w={{ base: '100%', sm: 460 }}>
             {doc.kind === 'video' ? (
               <VideoInput value={d.docs?.[doc.key]} disabled={!editable} onChange={(v) => setDoc(doc.key, v)} />
             ) : (

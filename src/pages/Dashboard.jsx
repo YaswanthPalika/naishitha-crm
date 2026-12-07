@@ -7,22 +7,23 @@ import { BarChart } from '@mantine/charts';
 import {
   IconAlertTriangle, IconCash, IconChartBar, IconClockHour4, IconCoins, IconFileInvoice, IconFilter,
   IconMoodEmpty, IconReceipt2, IconRefresh, IconScale, IconUserPlus, IconWalk, IconBuildingStore,
-  IconCalendar, IconTrendingUp, IconPencil, IconCircleCheck,
+  IconCalendar, IconTrendingUp, IconPencil, IconCircleCheck, IconChecklist, IconUsersGroup,
 } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
 import { useData } from '../data/hooks';
-import { billsFor, inScope, isToday, rateForDay, registerSummary } from '../data/selectors';
+import { billsFor, inScope, isToday, rateForDay, hiddenBillNos, registerView } from '../data/selectors';
 import { fmtDate, fmtDateTime, fmtTime, grams, inr, inrShort, todayKey, fromNow } from '../lib/format';
-import { LEAD_STATUSES, TXN_TYPES, leadStatus } from '../config';
+import { SALE_STATUS, TXN_TYPES } from '../config';
 import { PageHeader, SectionCard, StatCard, Empty } from '../components/ui';
 import { DataTable } from '../components/DataTable';
+import { karatRate, rateShare } from '../lib/rates';
 
-/** Branch users (manager / staff): today at their own branch. */
+/** Branch managers: today at their own branch. */
 function BranchDashboard() {
   const { branchId, branch, user, can, gstOnly } = useAuth();
   const history = can('history.view');
   const navigate = useNavigate();
-  const d = useData('transactions', 'visits', 'leads', 'registers', 'cash', 'recoveries', 'renewals', 'enquiries', 'customers', 'branches');
+  const d = useData('transactions', 'visits', 'sales', 'registers', 'cash', 'recoveries', 'enquiries', 'customers', 'branches');
   const today = todayKey();
 
   const s = useMemo(() => {
@@ -31,9 +32,10 @@ function BranchDashboard() {
     const todayTxns = txns.filter((t) => isToday(t.createdAt));
     const visits = inScope(d.visits, branchId);
     const branchesInScope = branchId ? d.branches.filter((b) => b.id === branchId) : d.branches.filter((b) => b.active);
-    const cashNow = branchesInScope.reduce((sum, b) => sum + registerSummary(d.registers, d.cash, b.id, today).balance, 0);
+    const hidden = hiddenBillNos(d.transactions, gstOnly);
+    const cashNow = branchesInScope.reduce((sum, b) => sum + registerView(d.registers, d.cash, b.id, today, hidden).balance, 0);
     const openRegisters = branchesInScope.filter((b) => {
-      const r = registerSummary(d.registers, d.cash, b.id, today).register;
+      const r = registerView(d.registers, d.cash, b.id, today, hidden).register;
       return r && !r.closedAt;
     }).length;
     const recovery = inScope(d.recoveries, branchId).filter((r) => r.status === 'open' || r.status === 'partial');
@@ -60,7 +62,7 @@ function BranchDashboard() {
 
     const perBranch = d.branches.map((b) => {
       const bt = txns.filter((t) => t.branchId === b.id);
-      const reg = registerSummary(d.registers, d.cash, b.id, today);
+      const reg = registerView(d.registers, d.cash, b.id, today, hidden);
       return {
         id: b.id,
         branch: b,
@@ -82,11 +84,12 @@ function BranchDashboard() {
       registersExpected: branchesInScope.length,
       pendingRecovery: recovery.reduce((x, r) => x + (r.atRisk - r.recovered), 0),
       recoveryCases: recovery.length,
-      pendingRenewals: inScope(d.renewals, branchId).filter((r) => r.status === 'pending').length,
+      awaitingApproval: inScope(d.sales, branchId).filter((x) => x.status === 'pending').length,
       followUps: inScope(d.enquiries, branchId).filter((e) => e.status === 'open' && e.followUpDate && e.followUpDate <= today).length,
-      leads: inScope(d.leads, branchId)
-        .filter((l) => ['new', 'hot', 'warm', 'appointment'].includes(l.status))
-        .sort((a, b) => ['hot', 'appointment', 'warm', 'new'].indexOf(a.status) - ['hot', 'appointment', 'warm', 'new'].indexOf(b.status) || b.updatedAt.localeCompare(a.updatedAt))
+      // Sales still moving (waiting for approval, approved and waiting for payment, or sent back).
+      inProgress: inScope(d.sales, branchId)
+        .filter((x) => ['pending', 'approved', 'rejected'].includes(x.status))
+        .sort((a, b) => (b.submittedAt ?? b.createdAt).localeCompare(a.submittedAt ?? a.createdAt))
         .slice(0, 6),
       noGold: visits.filter((v) => !v.broughtGold && (history || isToday(v.createdAt))).slice(0, 5),
       chart,
@@ -134,7 +137,7 @@ function BranchDashboard() {
             to="/funds"
           />
           <StatCard label="Pending recovery" value={inr(s.pendingRecovery)} icon={IconAlertTriangle} color="red" loading={d.loading} hint={`${s.recoveryCases} open case(s)`} to="/recovery" />
-          <StatCard label="Renewals awaiting approval" value={s.pendingRenewals} icon={IconRefresh} color="yellow" loading={d.loading} to="/renewals" />
+          <StatCard label="Waiting for approval" value={s.awaitingApproval} icon={IconRefresh} color="yellow" loading={d.loading} hint="Sales sent to head office" to="/transactions" />
           <StatCard label="Follow-ups due" value={s.followUps} icon={IconClockHour4} color="violet" loading={d.loading} to="/enquiries" />
         </SimpleGrid>
 
@@ -146,31 +149,31 @@ function BranchDashboard() {
           </Grid.Col>
           <Grid.Col span={{ base: 12, lg: 4 }}>
             <SectionCard
-              title="Leads to work on"
+              title="Sales in progress"
               icon={IconFilter}
               h="100%"
               padding={0}
               actions={
-                <Anchor component={Link} to="/leads" size="sm">
+                <Anchor component={Link} to="/transactions" size="sm">
                   View all
                 </Anchor>
               }
             >
-              {s.leads.length === 0 ? (
-                <Empty title="No open leads" />
+              {s.inProgress.length === 0 ? (
+                <Empty title="No sales in progress" />
               ) : (
                 <Stack gap={0}>
-                  {s.leads.map((l) => (
-                    <Group key={l.id} justify="space-between" px="lg" py="sm" wrap="nowrap" style={{ borderBottom: '1px solid var(--mantine-color-default-border)' }}>
+                  {s.inProgress.map((x) => (
+                    <Group key={x.id} component={Link} to={`/transactions/${x.id}`} justify="space-between" px="lg" py="sm" wrap="nowrap" style={{ borderBottom: '1px solid var(--mantine-color-default-border)', color: 'inherit', textDecoration: 'none' }}>
                       <div style={{ minWidth: 0 }}>
                         <Text size="sm" fw={500} truncate>
-                          {l.name}
+                          {customerById[x.customerId]?.name ?? '—'}
                         </Text>
                         <Text size="xs" c="dimmed">
-                          {l.mobile} · {l.status === 'appointment' && l.appointmentAt ? `Appt ${dayjs(l.appointmentAt).format('DD MMM, hh:mm A')}` : fromNow(l.updatedAt)}
+                          {TXN_TYPES[x.txnModel]} · {fromNow(x.submittedAt ?? x.createdAt)}
                         </Text>
                       </div>
-                      <Badge color={leadStatus(l.status).color}>{leadStatus(l.status).label}</Badge>
+                      <Badge color={SALE_STATUS[x.status].color} variant="light">{SALE_STATUS[x.status].label}</Badge>
                     </Group>
                   ))}
                 </Stack>
@@ -239,7 +242,7 @@ function BranchDashboard() {
                 pageSize={6}
                 minWidth={620}
                 onRowClick={(t) => navigate(`/customers/${t.customerId}`)}
-                empty={<Empty icon={IconReceipt2} title="No bills yet today" description="Bills appear here once an estimate is converted." />}
+                empty={<Empty icon={IconReceipt2} title="No bills yet today" description="Bills appear here once head office approves a sale and it is paid." />}
                 columns={[
                   { key: 'bill', header: 'Bill #', render: (t) => <Text className="mono">{t.billNo}</Text> },
                   { key: 'customer', header: 'Customer', render: (t) => (<><Text size="sm" fw={500}>{customerById[t.customerId]?.name}</Text><Text size="xs" c="dimmed">{customerById[t.customerId]?.mobile}</Text></>) },
@@ -319,7 +322,7 @@ function rangeLabel(period, range) {
 function HeadOfficeDashboard() {
   const { branchId, branch, gstOnly } = useAuth();
   const navigate = useNavigate();
-  const d = useData('transactions', 'visits', 'leads', 'estimates', 'customers', 'branches', 'rates');
+  const d = useData('transactions', 'visits', 'estimates', 'customers', 'branches', 'rates', 'sales', 'users');
   const [period, setPeriod] = useState('today');
   const [custom, setCustom] = useState([todayKey(), todayKey()]);
   const range = period === 'custom' ? custom : PERIODS[period].range();
@@ -335,8 +338,17 @@ function HeadOfficeDashboard() {
       const bt = paid.filter((t) => t.branchId === b.id);
       return { id: b.id, branch: b, bills: bt.length, gold: sum(bt, (t) => t.netWeight), payout: sum(bt, (t) => t.amount), margin: sum(bt, (t) => t.marginAmount) };
     });
-    const leads = inScope(d.leads, branchId);
-    const active = leads.filter((l) => !['converted', 'lost'].includes(l.status));
+    // Staff ranking for the period: bills each person made and the payout value.
+    const staff = Object.values(
+      paid.reduce((m, t) => {
+        const k = t.createdBy ?? 'unknown';
+        m[k] ??= { id: k, bills: 0, payout: 0, gold: 0 };
+        m[k].bills += 1;
+        m[k].payout += Number(t.amount) || 0;
+        m[k].gold += Number(t.netWeight) || 0;
+        return m;
+      }, {}),
+    ).sort((a, b) => b.payout - a.payout);
     const noGold = visits.filter((v) => !v.broughtGold);
     const reasons = Object.entries(
       noGold.reduce((m, v) => {
@@ -352,18 +364,18 @@ function HeadOfficeDashboard() {
       payout: sum(paid, (t) => t.amount),
       margin: sum(paid, (t) => t.marginAmount),
       gold: sum(paid, (t) => t.netWeight),
-      activeLeads: active.length,
+      pendingApprovals: inScope(d.sales, branchId).filter((x) => x.status === 'pending').length,
+      staff,
       estimates: inScope(d.estimates, branchId).filter((e) => within(e.createdAt, range)).length,
       branches,
       reasons,
       noGoldCount: noGold.length,
-      leadStatus: LEAD_STATUSES.map((st) => ({ ...st, count: leads.filter((l) => l.status === st.value).length })).filter((x) => x.count > 0),
-      leadTotal: leads.length,
     };
   }, [d, branchId, gstOnly, rangeKey]);
 
   const customerById = useMemo(() => Object.fromEntries(d.customers.map((c) => [c.id, c])), [d.customers]);
   const branchById = useMemo(() => Object.fromEntries(d.branches.map((b) => [b.id, b])), [d.branches]);
+  const userById = useMemo(() => Object.fromEntries(d.users.map((u) => [u.id, u])), [d.users]);
   const rate = rateForDay(d.rates, todayKey());
   const rateIsToday = rate?.date === todayKey();
 
@@ -371,7 +383,7 @@ function HeadOfficeDashboard() {
     <>
       <PageHeader
         title="Dashboard"
-        subtitle={`${branch ? `${branch.name} branch` : 'All branches'} · ${label}${gstOnly ? ' · GST bills only' : ''}`}
+        subtitle={`${branch ? `${branch.name} branch` : 'All branches'} · ${label}`}
       />
 
       <Stack gap="lg">
@@ -408,7 +420,7 @@ function HeadOfficeDashboard() {
           <StatCard label="Total payout" value={inr(s.payout)} icon={IconCoins} color="green" hint={label} loading={d.loading} />
           {!gstOnly && <StatCard label="Margin earned" value={inr(s.margin)} icon={IconTrendingUp} color="gold" hint={label} loading={d.loading} />}
           <StatCard label="Gold purchased" value={grams(s.gold)} icon={IconScale} hint={label} loading={d.loading} />
-          <StatCard label="Active leads" value={s.activeLeads} icon={IconFilter} color="red" hint="In pipeline" loading={d.loading} to="/leads" />
+          <StatCard label="Waiting for approval" value={s.pendingApprovals} icon={IconChecklist} color="orange" hint="Sales from branches" loading={d.loading} to="/admin/approvals" />
           <StatCard label="Estimates issued" value={s.estimates} icon={IconFileInvoice} color="violet" hint={label} loading={d.loading} to="/estimates" />
         </SimpleGrid>
 
@@ -498,26 +510,32 @@ function HeadOfficeDashboard() {
           </Grid.Col>
           <Grid.Col span={{ base: 12, md: 6 }}>
             <SectionCard
-              title="Lead overview"
-              icon={IconFilter}
+              title={`Top performers · ${label}`}
+              icon={IconUsersGroup}
               h="100%"
               actions={
-                <Anchor component={Link} to="/leads" size="sm">
-                  All leads
+                <Anchor component={Link} to="/admin/users" size="sm">
+                  All users
                 </Anchor>
               }
             >
-              {s.leadStatus.length === 0 ? (
-                <Empty icon={IconFilter} title="No leads yet" />
+              {s.staff.length === 0 ? (
+                <Empty icon={IconUsersGroup} title="No bills in this period" />
               ) : (
                 <Stack gap="sm">
-                  {s.leadStatus.map((st) => (
-                    <div key={st.value}>
-                      <Group justify="space-between" mb={4}>
-                        <Badge color={st.color}>{st.label}</Badge>
-                        <Text size="sm" fw={600} className="num">{st.count}</Text>
+                  {s.staff.slice(0, 6).map((st, i) => (
+                    <div key={st.id}>
+                      <Group justify="space-between" mb={4} wrap="nowrap">
+                        <Group gap={8} wrap="nowrap" style={{ minWidth: 0 }}>
+                          <Badge size="sm" variant={i === 0 ? 'filled' : 'light'} color="gold" circle>{i + 1}</Badge>
+                          <div style={{ minWidth: 0 }}>
+                            <Text size="sm" fw={500} truncate>{userById[st.id]?.name ?? 'Unknown'}</Text>
+                            <Text size="xs" c="dimmed">{branchById[userById[st.id]?.branchId]?.name ?? 'Head office'} · {st.bills} bill{st.bills === 1 ? '' : 's'} · {grams(st.gold)}</Text>
+                          </div>
+                        </Group>
+                        <Text size="sm" fw={600} className="num">{inr(st.payout)}</Text>
                       </Group>
-                      <Progress value={(st.count / s.leadTotal) * 100} color={st.color} size="sm" radius="xl" />
+                      <Progress value={(st.payout / s.staff[0].payout) * 100} color="gold" size="sm" radius="xl" />
                     </div>
                   ))}
                 </Stack>
@@ -545,13 +563,13 @@ function GoldRateCard({ rate, isToday }) {
         {KARAT_CARDS.map((k) => (
           <Box key={k.label} p="sm" style={{ borderRadius: 8, background: 'rgb(255 255 255 / 7%)', textAlign: 'center' }}>
             <Text fw={700} c="gold.4">{k.label}</Text>
-            <Text size="xs" c="gray.4">{k.purity}%</Text>
-            <Text fw={700} fz={{ base: 'sm', sm: 'md' }} className="num">{cash ? `${inr((cash * k.purity) / 100)}/g` : '—'}</Text>
+            <Text size="xs" c="gray.4">{rateShare(k.purity)}%</Text>
+            <Text fw={700} fz={{ base: 'sm', sm: 'md' }} className="num">{cash ? `${inr(karatRate(cash, k.purity))}/g` : '—'}</Text>
           </Box>
         ))}
       </SimpleGrid>
       <Text size="xs" c="gray.5" mt="sm">
-        {rate ? `Set ${fmtDateTime(rate.createdAt)}${isToday ? '' : ` (rate of ${fmtDate(rate.date)})`}` : 'No rate has been set yet.'}
+        {rate ? `Set ${fmtDateTime(rate.updatedAt ?? rate.createdAt)}${isToday ? '' : ` (rate of ${fmtDate(rate.date)})`}` : 'No rate has been set yet.'}
       </Text>
       <Button component={Link} to="/settings" fullWidth mt="md" color="gold" leftSection={<IconPencil size={16} />}>
         Update rate

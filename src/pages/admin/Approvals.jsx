@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
-  Alert, Anchor, Avatar, Badge, Button, Drawer, Group, Image, Modal, NumberInput, Paper, ScrollArea, SegmentedControl, SimpleGrid, Stack, Text, Textarea, TextInput,
+  Alert, Anchor, Avatar, Badge, Button, Drawer, Group, Modal, NumberInput, Paper, ScrollArea, SegmentedControl, SimpleGrid, Stack, Text, Textarea, TextInput,
   UnstyledButton,
 } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
@@ -19,6 +20,7 @@ import { OrnamentTable } from '../../components/OrnamentTable';
 import { PledgeProgress } from '../../components/SaleSection';
 import { rowAmount, rowNet, saleSummary } from '../../lib/saleCalc';
 import { fmtDateTime, fromNow, inr, maskAccount } from '../../lib/format';
+import { PhotoAvatar, PhotoImage } from '../../components/Photo';
 
 /** Large photo tiles; tap one to see it full size. */
 function PhotoGrid({ photos = [], onOpen, empty = 'No photos' }) {
@@ -27,7 +29,7 @@ function PhotoGrid({ photos = [], onOpen, empty = 'No photos' }) {
     <SimpleGrid cols={{ base: 3, sm: 4 }} spacing="xs">
       {photos.map((src, i) => (
         <UnstyledButton key={i} onClick={() => onOpen(photos, i)} className="photo-tile" aria-label={`Open photo ${i + 1}`}>
-          <Image src={src} radius="md" fit="cover" h="100%" w="100%" alt="" />
+          <PhotoImage src={src} radius="md" fit="cover" h="100%" w="100%" alt="" />
         </UnstyledButton>
       ))}
     </SimpleGrid>
@@ -44,7 +46,7 @@ function PhotoViewer({ view, onClose }) {
   return (
     <Modal opened onClose={onClose} size="xl" fullScreen={phone} title={<Text fw={600}>{view.title} · {i + 1} of {n}</Text>} zIndex={400}>
       <Stack gap="sm">
-        <Image src={list[i]} radius="md" fit="contain" mah={phone ? '75vh' : '70vh'} alt="" />
+        <PhotoImage src={list[i]} radius="md" fit="contain" mah={phone ? '75vh' : '70vh'} alt="" />
         {n > 1 && (
           <Group justify="space-between">
             <Button variant="default" leftSection={<IconChevronLeft size={16} />} onClick={() => setI((i - 1 + n) % n)}>Previous</Button>
@@ -95,7 +97,7 @@ function OrnamentCards({ rows, priced }) {
   );
 }
 
-function SaleDrawer({ sale, customer, branch, onClose }) {
+export function SaleDrawer({ sale, customer, branch, onClose }) {
   const phone = useMediaQuery('(max-width: 48em)');
   const { user, gstOnly } = useAuth();
   const decide = useAction(decideSale, { success: (s) => (s.status === 'approved' ? 'Sale approved' : 'Sale rejected') });
@@ -184,7 +186,7 @@ function SaleDrawer({ sale, customer, branch, onClose }) {
           <Group gap="sm" wrap="nowrap" align="flex-start" mb="xs">
             {sale.docs?.customerPhoto?.[0] ? (
               <UnstyledButton onClick={() => open('Customer photo')(sale.docs.customerPhoto, 0)} aria-label="Open customer photo">
-                <Avatar src={sale.docs.customerPhoto[0]} size={64} radius="md" />
+                <PhotoAvatar src={sale.docs.customerPhoto[0]} size={64} radius="md" />
               </UnstyledButton>
             ) : (
               <Avatar size={64} radius="md" color="gold">{customer?.name?.[0]}</Avatar>
@@ -354,7 +356,15 @@ export default function Approvals() {
 
   return (
     <>
-      <PageHeader title="Approvals" subtitle="Check the ornaments, photos and KYC, then approve or reject. Approved sales wait here for payment." />
+      <PageHeader title="Approvals" subtitle="Check the ornaments, photos and KYC, then approve or reject. Approved sales move to Payments." />
+      {count('approved') > 0 && (
+        <Alert color="green" mb="md" icon={<IconCash size={18} />}>
+          <Group justify="space-between" gap="xs">
+            <Text size="sm">{count('approved')} approved sale{count('approved') === 1 ? '' : 's'} waiting for payment.</Text>
+            <Button size="xs" color="green" variant="light" component={Link} to="/admin/payments">Go to Payments</Button>
+          </Group>
+        </Alert>
+      )}
       <SimpleGrid cols={{ base: 2, md: 4 }} spacing="sm" mb="md">
         <StatCard label="Pending" value={count('pending')} icon={IconClockHour4} color="orange" loading={loading} />
         <StatCard label="Approved today" value={approvedToday.length} icon={IconCircleCheck} color="green" loading={loading} />
@@ -367,7 +377,7 @@ export default function Approvals() {
           onChange={setTab}
           data={[
             { value: 'pending', label: `Pending (${count('pending')})` },
-            { value: 'approved', label: `Awaiting payment (${count('approved')})` },
+            { value: 'approved', label: `Approved (${count('approved')})` },
             { value: 'billed', label: `Billed (${count('billed')})` },
             { value: 'rejected', label: `Rejected (${count('rejected')})` },
             { value: 'all', label: 'All' },

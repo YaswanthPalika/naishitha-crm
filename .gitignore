@@ -32,3 +32,9 @@ samples/
 *.pdf
 fddc173f-dd1d-41e8-b801-c7ec0a26fc01.jpg
 superadmin pics/
+
+# Live database seed files (contain password hashes)
+supabase/seed-*.sql
+supabase/.temp/
+supabase/functions/api/core.js
+server/userArgs.generated.js

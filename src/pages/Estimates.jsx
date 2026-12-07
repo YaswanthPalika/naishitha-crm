@@ -2,35 +2,47 @@ import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import {
-  ActionIcon, Alert, Anchor, Badge, Box, Button, Card, Grid, Group, NumberInput, Paper, SegmentedControl,
+  ActionIcon, Alert, Anchor, Badge, Button, Card, Grid, Group, NumberInput, Paper, ScrollArea, SegmentedControl,
   Select, SimpleGrid, Stack, Text, TextInput, Tooltip,
 } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import {
   IconAlertTriangle, IconCalculator, IconCircleCheck, IconFileInvoice, IconList, IconPlus, IconPrinter, IconReceipt2,
-  IconTrash, IconX,
+  IconX,
 } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
 import { useAction, useData, useOrnamentNames } from '../data/hooks';
 import { cancelEstimate, convertEstimate, createEstimate } from '../data/services';
 import { inScope, isToday, kycComplete, rateForDay, registerSummary } from '../data/selectors';
-import { computeLine, totals } from '../lib/calc';
-import { fmtDateTime, grams, inr, todayKey, maskAccount } from '../lib/format';
+import { computeLine } from '../lib/calc';
+import { fmtDate, fmtTime, grams, inr, todayKey, maskAccount } from '../lib/format';
 import { digits, isPan } from '../lib/validators';
 import { ESTIMATE_STATUS, PAN_THRESHOLD, PAYOUT_MODES, PURITY_GRADES, TXN_TYPES } from '../config';
 import { CustomerSelect, useWorkingBranch } from '../components/pickers';
 import { DataTable } from '../components/DataTable';
 import { Empty, FormModal, PageHeader, SectionCard, StatusBadge } from '../components/ui';
 
+/** EST/NSG01/0018 → "18" (two digits at least) for the table; the full number stays on the slip. */
+const shortNo = (no) => {
+  const n = parseInt(String(no ?? '').split('/').pop(), 10);
+  return Number.isFinite(n) ? String(n).padStart(2, '0') : no;
+};
+
+/** Head office date filter (branch users only ever see today). */
+const RANGES = [
+  { value: 'today', label: 'Today' },
+  { value: '7', label: '7 days' },
+  { value: '30', label: '30 days' },
+  { value: 'all', label: 'All' },
+];
+const inRange = (iso, range) => range === 'all' || (range === 'today' ? isToday(iso) : dayjs(iso).isAfter(dayjs().startOf('day').subtract(Number(range) - 1, 'day')));
+
 const NEW_LINE = { ornament: null, basis: 'cash', pcs: 1, gross: '', stone: 0, dust: 0, grade: '91.6', purity: 91.6, marginPct: 3 };
 
-function LineEditor({ rates, onAdd, initial }) {
-  const [line, setLine] = useState(() => ({ ...NEW_LINE, ...initial }));
-  const ornamentNames = useOrnamentNames(line.ornament);
-  const set = (k) => (v) => setLine((l) => ({ ...l, [k]: v }));
-  const preview = rates ? computeLine({ ...line, gross: Number(line.gross) || 0 }, rates) : null;
+/** Problem with the line, or null when it can be saved. */
+const lineError = (line) => {
   const gross = Number(line.gross) || 0;
-  const error = !line.ornament
+  return !line.ornament
     ? 'Pick an ornament'
     : !(gross > 0)
       ? 'Enter gross weight'
@@ -39,6 +51,22 @@ function LineEditor({ rates, onAdd, initial }) {
         : !(Number(line.purity) > 0 && Number(line.purity) <= 100)
           ? 'Purity must be 0–100%'
           : null;
+};
+const cleanLine = (line) => ({
+  ...line,
+  gross: Number(line.gross) || 0,
+  stone: Number(line.stone) || 0,
+  dust: Number(line.dust) || 0,
+  pcs: Number(line.pcs) || 1,
+  purity: Number(line.purity),
+  marginPct: Number(line.marginPct) || 0,
+});
+
+function LineEditor({ rates, line, setLine }) {
+  const ornamentNames = useOrnamentNames(line.ornament);
+  const set = (k) => (v) => setLine((l) => ({ ...l, [k]: v }));
+  const preview = rates ? computeLine({ ...line, gross: Number(line.gross) || 0 }, rates) : null;
+  const error = lineError(line);
 
   return (
     <Paper withBorder p="md" bg="var(--mantine-color-default-hover)">
@@ -76,31 +104,23 @@ function LineEditor({ rates, onAdd, initial }) {
           <NumberInput label="Margin %" min={0} max={99} decimalScale={2} value={line.marginPct} onChange={set('marginPct')} />
         </Grid.Col>
         <Grid.Col span={{ base: 12, md: 5 }}>
-          <Group justify="space-between" wrap="nowrap">
-            <Text size="sm" c="dimmed">
-              Net <b className="num">{grams(preview?.net ?? 0)}</b> · Payable{' '}
-              <Text span fw={700} c="green.7" className="num">
-                {inr(preview?.payable ?? 0)}
+          <Paper p="sm" radius="md" bg="var(--mantine-color-gold-light)">
+            <Group justify="space-between" wrap="nowrap">
+              <Text size="sm" c="dimmed">
+                Net <b className="num">{grams(preview?.net ?? 0)}</b>
+                {error && <Text span size="xs" c="orange.8"> · {error}</Text>}
               </Text>
-            </Text>
-            <Tooltip label={error} disabled={!error}>
-              <Button
-                leftSection={<IconPlus size={16} />}
-                disabled={!!error || !rates}
-                onClick={() => {
-                  onAdd({ ...line, gross, stone: Number(line.stone) || 0, dust: Number(line.dust) || 0, pcs: Number(line.pcs) || 1, purity: Number(line.purity), marginPct: Number(line.marginPct) || 0 });
-                  setLine({ ...NEW_LINE, basis: line.basis, marginPct: line.marginPct });
-                }}
-              >
-                Add
-              </Button>
-            </Tooltip>
-          </Group>
+              <Text fw={800} fz="lg" className="num">{inr(preview?.payable ?? 0)}</Text>
+            </Group>
+          </Paper>
         </Grid.Col>
       </Grid>
     </Paper>
   );
 }
+
+/** Turning an estimate straight into a bill is switched off for now (sales go through walk-in → approval). Set to true to bring it back. */
+const SHOW_CONVERT = false;
 
 function ConvertModal({ estimate, onClose, onDone }) {
   const { user } = useAuth();
@@ -236,9 +256,10 @@ function ConvertModal({ estimate, onClose, onDone }) {
 
 export default function Estimates() {
   const { user, branchId: scopeBranch, can } = useAuth();
-  const { branchId, picker } = useWorkingBranch();
   const [params, setParams] = useSearchParams();
-  const d = useData('customers', 'estimates', 'rates', 'branches');
+  const { branchId, picker } = useWorkingBranch(params.get('branch'));
+  const d = useData('customers', 'estimates', 'rates', 'branches', 'users');
+  const [range, setRange] = useState('7');
   const create = useAction(createEstimate, { success: (e) => `Estimate ${e.estNo} created` });
   const cancel = useAction(cancelEstimate, { success: 'Estimate cancelled' });
 
@@ -248,10 +269,12 @@ export default function Estimates() {
     const out = {};
     if (Number(params.get('gross')) > 0) out.gross = Number(params.get('gross'));
     if (Number(params.get('pcs')) > 0) out.pcs = Number(params.get('pcs'));
+    if (params.get('ornament')) out.ornament = params.get('ornament');
     return out;
   });
+  const [walkIn, setWalkIn] = useState(() => ({ visitId: params.get('visit'), fromWalkIn: params.get('from') === 'walkin', enquiryId: params.get('enquiry') }));
   const [txnModel] = useState(() => params.get('model'));
-  const [lines, setLines] = useState([]);
+  const [line, setLine] = useState(() => ({ ...NEW_LINE, ...walkInPrefill }));
   const [statusFilter, setStatusFilter] = useState('open');
   const [converting, setConverting] = useState(null);
   const [lastDoc, setLastDoc] = useState(null); // { kind, id, no }
@@ -260,21 +283,25 @@ export default function Estimates() {
 
   const rates = rateForDay(d.rates, todayKey());
   const ratesAreToday = rates?.date === todayKey();
-  const items = useMemo(() => (rates ? lines.map((l) => computeLine(l, rates)) : []), [lines, rates]);
-  const t = totals(items);
+  const lineProblem = lineError(line);
   const customerById = useMemo(() => Object.fromEntries(d.customers.map((c) => [c.id, c])), [d.customers]);
   const branchById = useMemo(() => Object.fromEntries(d.branches.map((b) => [b.id, b])), [d.branches]);
+  const userById = useMemo(() => Object.fromEntries(d.users.map((u) => [u.id, u])), [d.users]);
   const selectedCustomer = customerById[customerId];
 
   const history = can('history.view');
-  const list = inScope(d.estimates, scopeBranch).filter(
-    (e) => (history || isToday(e.createdAt)) && (statusFilter === 'all' || e.status === statusFilter),
-  );
+  const visible = inScope(d.estimates, scopeBranch).filter((e) => (history ? inRange(e.createdAt, range) : isToday(e.createdAt)));
+  const list = visible.filter((e) => statusFilter === 'all' || e.status === statusFilter);
 
   const submit = async () => {
-    const est = await create.run({ branchId, customerId, lines, txnModel }, user);
+    const est = await create.run(
+      { branchId, customerId, lines: [cleanLine(line)], txnModel, source: walkIn.fromWalkIn ? 'walk_in_slip' : walkIn.enquiryId ? 'enquiry' : 'estimate', visitId: walkIn.visitId, enquiryId: walkIn.enquiryId },
+      user,
+    );
     if (!est) return;
-    setLines([]);
+    setLine({ ...NEW_LINE, basis: line.basis, marginPct: line.marginPct });
+    setStatusFilter('open');
+    setWalkIn({ visitId: null, fromWalkIn: false, enquiryId: null });
     setAdding(false);
     setLastDoc({ kind: 'estimate', id: est.id, no: est.estNo, estimate: est });
     if (params.get('customer')) setParams({}, { replace: true });
@@ -298,10 +325,10 @@ export default function Estimates() {
             title={lastDoc.kind === 'estimate' ? `Estimate ${lastDoc.no} created` : `Bill ${lastDoc.no} created`}
           >
             <Group gap="xs" mt={4}>
-              <Button size="xs" variant="white" leftSection={<IconPrinter size={14} />} component="a" href={`/print/${lastDoc.kind === 'estimate' ? 'estimate' : 'bill'}/${lastDoc.id}`} target="_blank">
+              <Button size="xs" leftSection={<IconPrinter size={14} />} component="a" href={`/print/${lastDoc.kind === 'estimate' ? 'estimate' : 'bill'}/${lastDoc.id}`} target="_blank">
                 Print {lastDoc.kind === 'estimate' ? 'estimate slip' : 'bill'}
               </Button>
-              {lastDoc.kind === 'estimate' && can('bill.convert') && (
+              {SHOW_CONVERT && lastDoc.kind === 'estimate' && can('bill.convert') && (
                 <Button size="xs" leftSection={<IconReceipt2 size={14} />} onClick={() => setConverting(lastDoc.estimate)}>
                   Convert to bill
                 </Button>
@@ -314,30 +341,33 @@ export default function Estimates() {
           title="Estimates"
           icon={IconList}
           padding={0}
-          actions={
-            <Select
+          actions={history ? <Select size="xs" w={110} data={RANGES} value={range} onChange={(x) => setRange(x ?? '7')} allowDeselect={false} aria-label="Date range" /> : null}
+        >
+          <ScrollArea type="never" px="sm" pt="sm">
+            <SegmentedControl
               size="xs"
-              w={140}
-              aria-label="Show"
               value={statusFilter}
               onChange={setStatusFilter}
-              data={[
-                { value: 'open', label: 'Open' },
-                { value: 'converted', label: 'Converted' },
-                { value: 'cancelled', label: 'Cancelled' },
-                { value: 'all', label: 'All' },
-              ]}
+              data={['open', 'converted', 'cancelled', 'all'].map((f) => ({
+                value: f,
+                label: `${f === 'all' ? 'All' : ESTIMATE_STATUS[f].label} ${visible.filter((e) => f === 'all' || e.status === f).length}`,
+              }))}
             />
-          }
-        >
+          </ScrollArea>
           <DataTable
             loading={d.loading}
             rows={list}
+            minWidth={1000}
             initialSort={{ key: 'date', dir: 'desc' }}
-            empty={<Empty icon={IconFileInvoice} title="No estimates" description="Estimates you create will show up here." />}
+            empty={<Empty icon={IconFileInvoice} title="No estimates" description={history && range !== 'all' ? 'Nothing in this date range. Try a longer range.' : 'Estimates and walk-in estimate slips show up here.'} />}
             columns={[
-              { key: 'no', header: 'Estimate #', mobile: false, render: (e) => <Text className="mono">{e.estNo}</Text>, sort: (e) => e.estNo },
-              { key: 'date', header: 'Date', render: (e) => fmtDateTime(e.createdAt), sort: (e) => e.createdAt },
+              { key: 'no', header: '#', mobile: false, render: (e) => <Tooltip label={e.estNo}><Text size="sm" className="mono" fw={600}>{shortNo(e.estNo)}</Text></Tooltip>, sort: (e) => e.estNo },
+              { key: 'date', header: 'Date & time', render: (e) => (
+                  <>
+                    <Text size="sm" fw={500}>{fmtDate(e.createdAt)}</Text>
+                    <Text size="xs" c="dimmed">{fmtTime(e.createdAt)}</Text>
+                  </>
+                ), sort: (e) => e.createdAt },
               {
                 key: 'customer',
                 header: 'Customer',
@@ -351,8 +381,33 @@ export default function Estimates() {
                 ),
               },
               { key: 'branch', header: 'Branch', hidden: !!scopeBranch, render: (e) => branchById[e.branchId]?.name },
-              { key: 'items', header: 'Items', align: 'right', render: (e) => e.items.length },
+              {
+                key: 'ornament',
+                header: 'Ornament',
+                sort: (e) => e.items.map((i) => i.ornament).join(', '),
+                render: (e) => (
+                  <Text size="sm">
+                    {e.items.map((i) => i.ornament).filter(Boolean).join(', ') || '—'}
+                    <Text span size="xs" c="dimmed"> · {e.items.reduce((t, i) => t + (Number(i.pcs) || 1), 0)} pcs</Text>
+                  </Text>
+                ),
+              },
+              {
+                key: 'gold',
+                header: 'Gross − stone = net (g)',
+                align: 'right',
+                sort: (e) => e.items.reduce((t, i) => t + (Number(i.net) || 0), 0),
+                render: (e) => {
+                  const sum = (f) => e.items.reduce((t, i) => t + (Number(f(i)) || 0), 0);
+                  return (
+                    <Text size="sm" className="num" style={{ whiteSpace: 'nowrap' }}>
+                      {sum((i) => i.gross).toFixed(3)} <Text span size="sm" c="dimmed">− {sum((i) => (i.stone || 0) + (i.dust || 0)).toFixed(3)}</Text> = <b>{sum((i) => i.net).toFixed(3)}</b>
+                    </Text>
+                  );
+                },
+              },
               { key: 'total', header: 'Total', align: 'right', sort: (e) => e.total, render: (e) => <Text fw={600} size="sm" className="num">{inr(e.total)}</Text> },
+              { key: 'by', header: 'Created by', render: (e) => userById[e.createdBy]?.name ?? '—' },
               {
                 key: 'status',
                 header: 'Status',
@@ -370,11 +425,9 @@ export default function Estimates() {
                 align: 'right',
                 render: (e) => (
                   <Group gap={4} justify="flex-end" wrap="nowrap">
-                    <Tooltip label="Print estimate slip">
-                      <ActionIcon variant="default" component="a" href={`/print/estimate/${e.id}`} target="_blank" aria-label="Print">
-                        <IconPrinter size={16} />
-                      </ActionIcon>
-                    </Tooltip>
+                    <Button size="xs" variant="default" leftSection={<IconPrinter size={14} />} component="a" href={`/print/estimate/${e.id}`} target="_blank">
+                      Print
+                    </Button>
                     {e.status === 'converted' && e.transactionId && (
                       <Tooltip label="Print bill">
                         <ActionIcon variant="default" component="a" href={`/print/bill/${e.transactionId}`} target="_blank" aria-label="Print bill">
@@ -382,7 +435,7 @@ export default function Estimates() {
                         </ActionIcon>
                       </Tooltip>
                     )}
-                    {e.status === 'open' && dayjs(e.createdAt).format('YYYY-MM-DD') === todayKey() && can('bill.convert') && (
+                    {SHOW_CONVERT && e.status === 'open' && dayjs(e.createdAt).format('YYYY-MM-DD') === todayKey() && can('bill.convert') && (
                       <Button size="xs" onClick={() => setConverting(e)}>
                         Convert
                       </Button>
@@ -396,7 +449,7 @@ export default function Estimates() {
                           onClick={() =>
                             modals.openConfirmModal({
                               title: `Cancel ${e.estNo}?`,
-                              children: <Text size="sm">The estimate will be marked cancelled and cannot be converted.</Text>,
+                              children: <Text size="sm">The estimate will be marked cancelled.</Text>,
                               labels: { confirm: 'Cancel estimate', cancel: 'Keep' },
                               confirmProps: { color: 'red' },
                               onConfirm: () => cancel.run(e.id, user),
@@ -469,61 +522,22 @@ export default function Estimates() {
               </Grid.Col>
             </Grid>
 
-            <LineEditor rates={ratesAreToday ? rates : null} onAdd={(l) => setLines((ls) => [...ls, l])} initial={walkInPrefill} />
+            <LineEditor rates={ratesAreToday ? rates : null} line={line} setLine={setLine} />
             {!ratesAreToday && (
               <Alert color="orange" icon={<IconAlertTriangle size={18} />}>
-                Today's gold rate has not been set by head office, so estimates cannot be created yet.
+                {can('rates.manage') ? (
+                  <>Today's gold rate is not set yet, so estimates cannot be created. <Anchor component={Link} to="/settings" size="sm">Set today's rate</Anchor></>
+                ) : (
+                  "Today's gold rate has not been set by head office, so estimates cannot be created yet."
+                )}
               </Alert>
             )}
 
-            <Stack gap={6}>
-              {items.length === 0 && (
-                <Text c="dimmed" ta="center" size="sm" py="sm">
-                  No ornaments added yet.
-                </Text>
-              )}
-              {items.map((i, idx) => (
-                <Paper key={idx} withBorder p="xs" radius="md">
-                  <Group justify="space-between" wrap="nowrap" gap="xs" align="flex-start">
-                    <Box style={{ minWidth: 0 }}>
-                      <Text size="sm" fw={600}>
-                        {idx + 1}. {i.ornament} <Text span c="dimmed" size="xs">× {i.pcs} · {i.basis.toUpperCase()}</Text>
-                      </Text>
-                      <Text size="xs" c="dimmed" className="num">
-                        Gross {grams(i.gross)} · net {grams(i.net)} · {i.purity}% · margin {i.marginPct}%
-                      </Text>
-                    </Box>
-                    <Group gap={4} wrap="nowrap">
-                      <Text fw={700} size="sm" className="num">{inr(i.payable)}</Text>
-                      <ActionIcon variant="subtle" color="red" aria-label="Remove line" onClick={() => setLines((ls) => ls.filter((_, k) => k !== idx))}>
-                        <IconTrash size={16} />
-                      </ActionIcon>
-                    </Group>
-                  </Group>
-                </Paper>
-              ))}
-              {items.length > 0 && (
-                <Paper p="sm" radius="md" bg="var(--mantine-color-gold-light)">
-                  <Group justify="space-between" wrap="nowrap">
-                    <Text size="sm" fw={600}>
-                      Estimated total · <span className="num">{grams(t.net)}</span> net
-                    </Text>
-                    <Text fw={800} fz="lg" className="num">{inr(t.payable)}</Text>
-                  </Group>
-                </Paper>
-              )}
-            </Stack>
-
             <Group justify="flex-end">
-              {lines.length > 0 && (
-                <Button variant="default" onClick={() => setLines([])}>
-                  Clear
-                </Button>
-              )}
               <Button variant="default" onClick={() => setAdding(false)}>
                 Close
               </Button>
-              <Button leftSection={<IconFileInvoice size={16} />} onClick={submit} loading={create.loading} disabled={!customerId || !lines.length || !branchId || !ratesAreToday}>
+              <Button leftSection={<IconFileInvoice size={16} />} onClick={submit} loading={create.loading} disabled={!customerId || !!lineProblem || !branchId || !ratesAreToday}>
                 Create estimate
               </Button>
             </Group>

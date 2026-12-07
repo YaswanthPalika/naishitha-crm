@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ActionIcon, Box, Button, FileButton, Group, Image, Loader, Menu, Modal, Stack, Text, UnstyledButton,
+  ActionIcon, Box, Button, FileButton, Group, Loader, Menu, Modal, Stack, Text, UnstyledButton,
 } from '@mantine/core';
 import { IconCamera, IconPhotoPlus, IconPlus, IconX } from '@tabler/icons-react';
+import { PhotoImage } from './Photo';
 
 const MAX_SIDE = 720;
 const MAX_PHOTOS = 8;
@@ -110,6 +111,10 @@ function WebcamModal({ opened, onClose, onCapture, title, remaining }) {
  * Several photos from uploads and/or the webcam. Value is an array of compressed JPEG data URLs.
  * Shows Upload / Webcam until the first photo, then thumbnails with an "Add" tile.
  */
+// Thumbnail size: big enough to check the photo without opening it.
+const THUMB_W = 140;
+const THUMB_H = 110;
+
 export function PhotoInput({ label = 'Photos', value = [], onChange, disabled = false, error: fieldError = null }) {
   const [camOpen, setCamOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -169,11 +174,12 @@ export function PhotoInput({ label = 'Photos', value = [], onChange, disabled = 
           </Button>
         </Group>
       ) : (
-        <Group gap={6}>
+        // Photos in a row with a small round "+" right after the last one.
+        <Group gap={10} align="center">
           {value.map((src, i) => (
             <Box key={src.slice(-24) + i} pos="relative" className="fade-in">
               <UnstyledButton onClick={() => setPreview(src)} aria-label={`View photo ${i + 1}`}>
-                <Image src={src} alt="" w={44} h={36} radius="sm" fit="cover" style={{ border: '1px solid var(--mantine-color-default-border)' }} />
+                <PhotoImage src={src} alt="" w={THUMB_W} h={THUMB_H} radius="sm" fit="cover" style={{ border: '1px solid var(--mantine-color-default-border)' }} />
               </UnstyledButton>
               {!disabled && (
                 <ActionIcon
@@ -196,8 +202,8 @@ export function PhotoInput({ label = 'Photos', value = [], onChange, disabled = 
           {remaining > 0 && !disabled && (
             <Menu position="bottom-start" withinPortal keepMounted>
               <Menu.Target>
-                <ActionIcon variant="default" w={44} h={36} radius="sm" aria-label="Add another photo" loading={busy}>
-                  <IconPlus size={16} />
+                <ActionIcon variant="light" color="gray" size={34} radius="xl" aria-label="Add another photo" loading={busy}>
+                  <IconPlus size={18} stroke={2.2} />
                 </ActionIcon>
               </Menu.Target>
               <Menu.Dropdown>
@@ -220,7 +226,7 @@ export function PhotoInput({ label = 'Photos', value = [], onChange, disabled = 
 
       <WebcamModal opened={camOpen} onClose={() => setCamOpen(false)} onCapture={add} title={label || 'Photo'} remaining={remaining} />
       <Modal opened={!!preview} onClose={() => setPreview(null)} size="lg" centered withCloseButton title={label || 'Photo'}>
-        {preview && <Image src={preview} alt="" radius="sm" />}
+        {preview && <PhotoImage src={preview} alt="" radius="sm" />}
       </Modal>
     </div>
   );

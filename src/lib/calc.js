@@ -1,8 +1,9 @@
 import { round2, round3 } from './format';
+import { rateShare } from './rates';
 
 /**
  * One ornament line of an estimate/bill.
- * Payable = net weight × 24K rate (for the basis) × purity% × (1 − margin%).
+ * Payable = net weight × 24K rate (for the basis) × purity% × (1 − margin%). 24K counts as 100% of the rate set.
  * Confirm this formula against the production system once its code is available.
  */
 export function computeLine(input, rates) {
@@ -13,7 +14,7 @@ export function computeLine(input, rates) {
   const marginPct = Number(input.marginPct) || 0;
   const net = round3(Math.max(0, gross - stone - dust));
   const rate = input.basis === 'imps' ? rates.imps : rates.cash;
-  const payable = round2(net * rate * (purity / 100) * (1 - marginPct / 100));
+  const payable = round2(net * rate * (rateShare(purity) / 100) * (1 - marginPct / 100));
   return {
     ornament: input.ornament,
     basis: input.basis,

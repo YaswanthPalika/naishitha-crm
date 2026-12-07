@@ -129,10 +129,14 @@ function EditCustomerModal({ customer, opened, onClose }) {
   );
 }
 
+// Renewals are switched off for now (the page is kept but hidden). Set to true to show the tab again.
+const SHOW_RENEWALS = false;
+
 export default function CustomerProfile() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user, can, gstOnly } = useAuth();
+  const { user, can, gstOnly, isAdmin } = useAuth();
+  const superAdmin = isAdmin && !gstOnly; // margin is super admin only
   const history = can('history.view');
   // Branch users only see today's activity; full history is head office only.
   const visible = (row) => history || isToday(row.createdAt);
@@ -149,10 +153,10 @@ export default function CustomerProfile() {
   // The GST admin sees the customer's GST bills only, nothing else.
   const txns = d.transactions.filter((t) => t.customerId === id && visible(t) && (!gstOnly || isGstBill(t)));
   const paid = txns.filter((t) => t.status === 'paid');
-  const ests = gstOnly ? [] : d.estimates.filter((e) => e.customerId === id && visible(e));
-  const visits = gstOnly ? [] : d.visits.filter((v) => v.customerId === id && visible(v));
-  const enquiries = gstOnly ? [] : d.enquiries.filter((e) => e.customerId === id && visible(e));
-  const renewals = gstOnly ? [] : d.renewals.filter((r) => r.customerId === id && visible(r));
+  const ests = d.estimates.filter((e) => e.customerId === id && visible(e));
+  const visits = d.visits.filter((v) => v.customerId === id && visible(v));
+  const enquiries = d.enquiries.filter((e) => e.customerId === id && visible(e));
+  const renewals = d.renewals.filter((r) => r.customerId === id && visible(r));
 
   if (d.loading) return null;
   if (!c) {
@@ -217,7 +221,7 @@ export default function CustomerProfile() {
               <Button variant="default" leftSection={<IconWalk size={16} />} onClick={() => navigate(`/walk-in?mobile=${c.mobile}`)} disabled={c.status !== 'active'}>
                 Walk-in
               </Button>
-              <Button leftSection={<IconFileInvoice size={16} />} onClick={() => navigate(`/estimates?customer=${c.id}`)} disabled={c.status !== 'active'}>
+              <Button leftSection={<IconFileInvoice size={16} />} onClick={() => navigate(`/estimates?customer=${c.id}&branch=${c.branchId}`)} disabled={c.status !== 'active' || c.blacklisted}>
                 New estimate
               </Button>
               <Menu position="bottom-end" shadow="md">
@@ -295,12 +299,12 @@ export default function CustomerProfile() {
         </SimpleGrid>
 
         <Tabs defaultValue="overview" keepMounted={false}>
-          <Tabs.List mb="md">
+          <Tabs.List mb="md" style={{ flexWrap: 'nowrap', overflowX: 'auto' }}>
             <Tabs.Tab value="overview" leftSection={<IconUser size={16} />}>Overview</Tabs.Tab>
             <Tabs.Tab value="bills" leftSection={<IconReceipt2 size={16} />} rightSection={<Badge size="xs" variant="filled" color="gray">{txns.length}</Badge>}>Bills</Tabs.Tab>
-            <Tabs.Tab value="estimates" leftSection={<IconFileInvoice size={16} />} rightSection={<Badge size="xs" variant="filled" color="gray">{ests.length}</Badge>}>Estimates</Tabs.Tab>
-            <Tabs.Tab value="visits" leftSection={<IconMessageQuestion size={16} />}>Visits & enquiries</Tabs.Tab>
-            {renewals.length > 0 && <Tabs.Tab value="renewals" leftSection={<IconRefresh size={16} />}>Renewals</Tabs.Tab>}
+            {<Tabs.Tab value="estimates" leftSection={<IconFileInvoice size={16} />} rightSection={<Badge size="xs" variant="filled" color="gray">{ests.length}</Badge>}>Estimates</Tabs.Tab>}
+            {<Tabs.Tab value="visits" leftSection={<IconMessageQuestion size={16} />} rightSection={<Badge size="xs" variant="filled" color="gray">{visits.length + enquiries.length}</Badge>}>Visits & enquiries</Tabs.Tab>}
+            {SHOW_RENEWALS && renewals.length > 0 && <Tabs.Tab value="renewals" leftSection={<IconRefresh size={16} />}>Renewals</Tabs.Tab>}
           </Tabs.List>
 
           <Tabs.Panel value="overview">
@@ -358,16 +362,26 @@ export default function CustomerProfile() {
             <Card padding={0}>
               <DataTable
                 rows={txns}
+                minWidth={760}
                 initialSort={{ key: 'date', dir: 'desc' }}
-                empty={<Empty icon={IconReceipt2} title="No bills yet" />}
+                empty={<Empty icon={IconReceipt2} title={history ? 'No bills yet' : 'No bills today'} />}
                 columns={[
-                  { key: 'bill', header: 'Bill #', render: (t) => <Text className="mono">{t.billNo}</Text> },
+                  { key: 'bill', header: 'Bill #', mobile: 'title', sort: (t) => t.billNo, render: (t) => <Text className="mono">{t.billNo}</Text> },
                   { key: 'date', header: 'Date', sort: (t) => t.createdAt, render: (t) => fmtDateTime(t.createdAt) },
                   { key: 'branch', header: 'Branch', render: (t) => branchById[t.branchId]?.name },
                   { key: 'type', header: 'Type', render: (t) => TXN_TYPES[t.type] },
-                  { key: 'net', header: 'Net wt', align: 'right', render: (t) => grams(t.netWeight) },
-                  { key: 'amount', header: 'Amount', align: 'right', render: (t) => <Text size="sm" fw={600}>{inr(t.amount)}</Text> },
-                  { key: 'status', header: 'Status', render: (t) => <Badge color={t.status === 'paid' ? 'green' : 'gray'}>{t.status === 'paid' ? 'Paid' : 'Cancelled'}</Badge> },
+                  { key: 'net', header: 'Net wt', align: 'right', sort: (t) => t.netWeight, render: (t) => <span className="num">{grams(t.netWeight)}</span> },
+                  { key: 'amount', header: 'Amount', align: 'right', sort: (t) => t.amount, render: (t) => <Text size="sm" fw={600} className="num" td={t.status === 'cancelled' ? 'line-through' : undefined}>{inr(t.amount)}</Text> },
+                  { key: 'margin', header: 'Margin', align: 'right', hidden: !superAdmin, render: (t) => (Number(t.marginAmount) ? <Text size="sm" className="num" c="orange.8">{inr(t.marginAmount)}</Text> : <Text size="sm" c="dimmed">—</Text>) },
+                  { key: 'gst', header: 'GST', align: 'right', hidden: !isAdmin, render: (t) => (Number(t.gstAmount) ? <span className="num">{inr(t.gstAmount)}</span> : <Text size="sm" c="dimmed">—</Text>) },
+                  {
+                    key: 'status', header: 'Status', mobile: 'badge',
+                    render: (t) => (
+                      <Tooltip label={t.cancelReason || ''} disabled={t.status === 'paid' || !t.cancelReason} multiline w={240}>
+                        <Badge color={t.status === 'paid' ? 'green' : 'gray'}>{t.status === 'paid' ? 'Paid' : 'Cancelled'}</Badge>
+                      </Tooltip>
+                    ),
+                  },
                   {
                     key: 'print', header: '', align: 'right',
                     render: (t) => (
@@ -431,8 +445,9 @@ export default function CustomerProfile() {
                     empty={<Empty title="No enquiries" />}
                     columns={[
                       { key: 'date', header: 'Date', render: (e) => fmtDate(e.createdAt) },
-                      { key: 'note', header: 'What they asked', render: (e) => e.note || '—' },
-                      { key: 'status', header: 'Status', render: (e) => <Badge color={e.status === 'open' ? 'blue' : 'gray'}>{e.status === 'open' ? 'Open' : 'Closed'}</Badge> },
+                      { key: 'gold', header: 'Gold', render: (e) => [e.intake?.ornamentType, e.intake?.grossWeight ? `~${e.intake.grossWeight} g` : '', e.intake?.pieces ? `${e.intake.pieces} pcs` : ''].filter(Boolean).join(' · ') || '—' },
+                      { key: 'note', header: 'Note', render: (e) => e.note || '—' },
+                      { key: 'status', header: 'Status', render: (e) => <Badge color={e.status === 'open' ? 'blue' : e.outcome === 'Sold with us' ? 'green' : 'gray'} variant={e.status === 'open' ? 'filled' : 'light'}>{e.status === 'open' ? 'Open' : e.outcome ?? 'Closed'}</Badge> },
                     ]}
                   />
                 </SectionCard>

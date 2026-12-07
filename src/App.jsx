@@ -22,6 +22,7 @@ const Branches = lazy(() => import('./pages/admin/Branches'));
 const Users = lazy(() => import('./pages/admin/Users'));
 const Settings = lazy(() => import('./pages/admin/Settings'));
 const Approvals = lazy(() => import('./pages/admin/Approvals'));
+const Payments = lazy(() => import('./pages/admin/Payments'));
 const Inventory = lazy(() => import('./pages/admin/Inventory'));
 const Bills = lazy(() => import('./pages/admin/Bills'));
 const CashRegister = lazy(() => import('./pages/admin/CashRegister'));
@@ -86,14 +87,19 @@ export default function App() {
             <Route path="leads" element={<Leads />} />
             <Route path="enquiries" element={<Enquiries />} />
             <Route path="renewals" element={<Renewals />} />
-            <Route path="recovery" element={<Recovery />} />
-            <Route path="funds" element={<Funds />} />
+            <Route element={<RequirePermission perm="recovery.manage" />}>
+              <Route path="recovery" element={<Recovery />} />
+            </Route>
+            <Route element={<RequirePermission perm="funds.manage" />}>
+              <Route path="funds" element={<Funds />} />
+            </Route>
             <Route path="attendance" element={<Attendance />} />
             <Route path="mailbox" element={<Mailbox />} />
             <Route element={<RequirePermission perm="branches.manage" />}>
               <Route path="admin/branches" element={<Branches />} />
               <Route path="admin/users" element={<Users />} />
               <Route path="admin/approvals" element={<Approvals />} />
+              <Route path="admin/payments" element={<Payments />} />
               <Route path="settings" element={<Settings />} />
               <Route path="inventory" element={<Inventory />} />
               <Route path="bills" element={<Bills />} />

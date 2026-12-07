@@ -60,12 +60,13 @@ export function BranchSelect({ value, onChange, label = 'Branch', includeInactiv
  * own branch; admins use the branch picked in the header, or must choose one
  * in the form when "All branches" is selected.
  */
-export function useWorkingBranch() {
+export function useWorkingBranch(initial = null) {
   const { branchId } = useAuth();
-  const [picked, setPicked] = useState(null);
+  const [picked, setPicked] = useState(initial);
   return {
     branchId: branchId ?? picked,
     needsPick: !branchId,
+    setBranch: setPicked, // head office only: preselect a branch (e.g. the customer's)
     picker: !branchId ? <BranchSelect value={picked} onChange={setPicked} required /> : null,
   };
 }

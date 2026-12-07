@@ -3,7 +3,9 @@ import dayjs from 'dayjs';
 import { Badge, Button, Card, Group, Select, SimpleGrid, Text, TextInput } from '@mantine/core';
 import { DatePickerInput } from '@mantine/dates';
 import { IconHistory, IconSearch, IconX } from '@tabler/icons-react';
+import { useAuth } from '../../auth/AuthContext';
 import { useData } from '../../data/hooks';
+import { isGstBill } from '../../data/selectors';
 import { fmtDateTime } from '../../lib/format';
 import { DataTable } from '../../components/DataTable';
 import { Empty, PageHeader, SectionCard } from '../../components/ui';
@@ -26,7 +28,26 @@ const ACTION_COLORS = {
 const label = (action) => action.replace(/_/g, ' ');
 
 export default function AuditLog() {
-  const d = useData('audit');
+  const { gstOnly } = useAuth();
+  const raw = useData('audit', 'users', 'transactions', 'sales');
+  const userById = useMemo(() => Object.fromEntries(raw.users.map((u) => [u.id, u])), [raw.users]);
+  // Names come from the (masked) users list. The GST-only admin doesn't see entries about non-GST bills,
+  // or sign-ins of accounts hidden from them.
+  const audit = useMemo(() => {
+    const txnById = Object.fromEntries(raw.transactions.map((t) => [t.id, t]));
+    const saleById = Object.fromEntries(raw.sales.map((s) => [s.id, s]));
+    const hiddenBill = (t) => t && !isGstBill(t);
+    return raw.audit
+      .filter((r) => {
+        if (!gstOnly) return true;
+        if (userById[r.userId]?.hidden && r.action === 'login') return false;
+        if (r.entity === 'transactions' && hiddenBill(txnById[r.refId])) return false;
+        if (r.entity === 'sales' && hiddenBill(txnById[saleById[r.refId]?.transactionId])) return false;
+        return true;
+      })
+      .map((r) => ({ ...r, userName: userById[r.userId]?.name ?? r.userName }));
+  }, [raw.audit, raw.transactions, raw.sales, userById, gstOnly]);
+  const d = { audit, loading: raw.loading };
   const [userId, setUserId] = useState(null);
   const [action, setAction] = useState(null);
   const [range, setRange] = useState([null, null]);

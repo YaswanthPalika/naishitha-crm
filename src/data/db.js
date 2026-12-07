@@ -2,35 +2,17 @@
 // Screens never touch this file directly: they go through `api.js` and
 // `services.js`, so switching to HTTP calls later only changes those files.
 
-import { buildSeed } from './seed';
+import { buildSeed, userProfileDefaults } from './seed';
 import { buildDemoSales } from './demoSales';
+import { REMOTE } from './remote';
 
 const PREFIX = 'ngcrm:';
 const VERSION_KEY = `${PREFIX}version`;
-const SEED_VERSION = '2';
+const SEED_VERSION = '7'; // bump to replace every browser's stored demo data
 
-export const COLLECTIONS = [
-  'branches',
-  'users',
-  'customers',
-  'estimates',
-  'transactions',
-  'visits',
-  'leads',
-  'enquiries',
-  'renewals',
-  'recoveries',
-  'registers',
-  'cash',
-  'attendance',
-  'messages',
-  'rates',
-  'sales',
-  'audit',
-  'ornaments',
-  'settings',
-  'dispatches',
-];
+import { COLLECTIONS } from './collections';
+
+export { COLLECTIONS };
 
 const cache = new Map();
 
@@ -60,6 +42,7 @@ if (typeof window !== 'undefined') {
 }
 
 export function ensureSeeded() {
+  if (REMOTE) return; // live database: nothing is stored in the browser
   if (storageGet(VERSION_KEY) !== SEED_VERSION) {
     resetDatabase();
     return;
@@ -67,6 +50,22 @@ export function ensureSeeded() {
   addMissingCollections();
   migrateAdminLogins();
   addDemoSales();
+  migrateUserProfiles();
+}
+
+const USER_PROFILES_KEY = `${PREFIX}migrated-user-profiles`;
+
+/** Older data had no employee details: fill them onto the seeded users, only where missing. */
+function migrateUserProfiles() {
+  if (storageGet(USER_PROFILES_KEY) === '1') return;
+  const users = readAll('users').map((u) => {
+    const defaults = userProfileDefaults(u.id);
+    const filled = { ...u };
+    for (const [k, v] of Object.entries(defaults)) if (filled[k] == null || filled[k] === '') filled[k] = v;
+    return filled;
+  });
+  writeAll('users', users);
+  storageSet(USER_PROFILES_KEY, '1');
 }
 
 const DEMO_SALES_KEY = `${PREFIX}migrated-demo-sales`;

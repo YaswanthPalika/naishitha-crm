@@ -11,7 +11,7 @@ export function ChangePasswordModal({ opened, onClose }) {
     initialValues: { current: '', next: '', confirm: '' },
     validate: {
       current: (v) => (v ? null : 'Enter your current password'),
-      next: (v) => (v.length >= 6 ? null : 'At least 6 characters'),
+      next: (v) => (v.length >= 8 ? null : 'At least 8 characters'),
       confirm: (v, all) => (v === all.next ? null : 'Passwords do not match'),
     },
   });

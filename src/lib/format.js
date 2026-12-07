@@ -29,6 +29,9 @@ export function financialYear(d = new Date()) {
   return `${start}-${String((start + 1) % 100).padStart(2, '0')}`;
 }
 
+/** Two-digit start year of the financial year, e.g. "26" for 2026-27 (used in bill numbers). */
+export const fyYear = (d = new Date()) => financialYear(d).slice(2, 4);
+
 export const round2 = (n) => Math.round(n * 100) / 100;
 export const round3 = (n) => Math.round(n * 1000) / 1000;
 

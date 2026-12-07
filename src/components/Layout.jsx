@@ -7,21 +7,22 @@ import {
 import { useDisclosure, useHotkeys, useLocalStorage, useMediaQuery } from '@mantine/hooks';
 import { Spotlight, spotlight } from '@mantine/spotlight';
 import {
-  IconBell, IconBuildingStore, IconCalendarCheck, IconCash, IconChevronDown, IconFileInvoice, IconFilter,
+  IconBell, IconBuildingStore, IconCalendarCheck, IconCash, IconCashBanknote, IconFileInvoice,
   IconKey, IconLayoutDashboard, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLifebuoy, IconLogout, IconMail, IconMessageQuestion, IconMoon,
-  IconReceipt2, IconRefresh, IconSearch, IconSun, IconUserPlus, IconUsers, IconUsersGroup,
-  IconChecklist, IconCoins, IconBuildingWarehouse, IconFileDollar, IconCashRegister, IconBan, IconChartBar, IconHistory,
+  IconReceipt2, IconSearch, IconSun, IconUserPlus, IconUsers, IconUsersGroup,
+  IconChecklist, IconCoins, IconBuildingWarehouse, IconFileDollar, IconCashRegister, IconBan, IconChartBar,
   IconDiamond, IconBuildingBank, IconMenu2,
 } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
 import { useData, useStorageSync } from '../data/hooks';
-import { billsFor, isToday, isTodayCustomer } from '../data/selectors';
-import { BRAND, ROLE_LABEL, roleOf } from '../config';
-import { initials } from '../lib/format';
+import { billsFor, isToday, isTodayCustomer, hiddenBillNos, registerView } from '../data/selectors';
+import { BRAND, roleLabel } from '../config';
+import { initials, inr, todayKey } from '../lib/format';
 import { useAlerts } from './useAlerts';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { Logo } from './Logo';
 import { GoldRates } from './GoldRates';
+import { CalculatorButton } from './Calculator';
 
 function navSections(can, counts) {
   const headOffice = can('branches.manage'); // super admin and admin
@@ -32,9 +33,9 @@ function navSections(can, counts) {
         items: [
           { to: '/', label: 'Dashboard', icon: IconLayoutDashboard, exact: true },
           { to: '/admin/approvals', label: 'Approvals', icon: IconChecklist, badge: counts.pendingSales, badgeColor: 'orange' },
+          { to: '/admin/payments', label: 'Payments', icon: IconCashBanknote, badge: counts.toPay, badgeColor: 'green' },
           { to: '/settings', label: 'Gold rate', icon: IconCoins },
           { to: '/inventory', label: 'Gold inventory', icon: IconBuildingWarehouse },
-          { to: '/renewals', label: 'Renewals', icon: IconRefresh, badge: counts.pendingRenewals },
           { to: '/recovery', label: 'Recovery', icon: IconLifebuoy, badge: counts.openRecovery, badgeColor: 'red' },
           { to: '/funds', label: 'Funds', icon: IconCash },
         ],
@@ -43,7 +44,6 @@ function navSections(can, counts) {
         label: 'CRM',
         items: [
           { to: '/customers', label: 'Customers', icon: IconUsers },
-          { to: '/leads', label: 'Leads', icon: IconFilter },
           { to: '/transactions', label: 'Transactions', icon: IconReceipt2 },
           { to: '/bills', label: 'Bills', icon: IconFileDollar },
           { to: '/cash-register', label: 'Cash register', icon: IconCashRegister },
@@ -56,7 +56,6 @@ function navSections(can, counts) {
           { to: '/admin/branches', label: 'Branches', icon: IconBuildingStore },
           { to: '/admin/users', label: 'Users', icon: IconUsersGroup },
           { to: '/reports', label: 'Reports', icon: IconChartBar },
-          { to: '/audit', label: 'Audit log', icon: IconHistory },
           { to: '/ornaments', label: 'Ornament master', icon: IconDiamond },
           { to: '/company', label: 'Company settings', icon: IconBuildingBank },
         ],
@@ -91,6 +90,8 @@ function navSections(can, counts) {
     {
       label: 'Branch',
       items: [
+        ...(can('funds.manage') ? [{ to: '/funds', label: 'Funds', icon: IconCash }] : []),
+        ...(can('recovery.manage') ? [{ to: '/recovery', label: 'Recovery', icon: IconLifebuoy, badge: counts.openRecovery, badgeColor: 'red' }] : []),
         { to: '/attendance', label: 'Attendance', icon: IconCalendarCheck },
         { to: '/mailbox', label: 'Mailbox', icon: IconMail, badge: counts.unread },
       ],
@@ -98,15 +99,15 @@ function navSections(can, counts) {
   ];
 }
 
-/** Phones: the four most used pages one tap away, plus the full menu. */
+/** Phones: the most used pages one tap away, plus the full menu. */
 function BottomNav({ can, counts, onMenu, isActive }) {
   const headOffice = can('branches.manage');
   const items = headOffice
     ? [
         { to: '/', label: 'Home', icon: IconLayoutDashboard, exact: true },
         { to: '/admin/approvals', label: 'Approvals', icon: IconChecklist, badge: counts.pendingSales },
+        { to: '/admin/payments', label: 'Payments', icon: IconCashBanknote, badge: counts.toPay },
         { to: '/bills', label: 'Bills', icon: IconFileDollar },
-        { to: '/customers', label: 'Customers', icon: IconUsers },
       ]
     : [
         { to: '/', label: 'Home', icon: IconLayoutDashboard, exact: true },
@@ -135,20 +136,45 @@ function BottomNav({ can, counts, onMenu, isActive }) {
 function Clock() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 1000);
+    const t = setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(t);
   }, []);
-  const time = now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
-  const date = now.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+  const time = now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
+  const date = now.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: '2-digit', month: 'short' });
   return (
-    <Box ta="right" visibleFrom="md" style={{ lineHeight: 1.15 }}>
-      <Text fw={600} size="sm" className="num">
-        {time} <Text span size="xs" c="dimmed">IST</Text>
-      </Text>
-      <Text size="xs" c="dimmed">
-        {date}
-      </Text>
+    <Box ta="right" visibleFrom="xl" style={{ lineHeight: 1.15 }}>
+      <Text fw={600} size="sm" className="num">{time}</Text>
+      <Text size="xs" c="dimmed">{date}</Text>
     </Box>
+  );
+}
+
+/** Header chip: cash in today's register(s). Managers see their branch; head office sees the total of the branches in view. */
+function FundsChip() {
+  const { isAdmin, branchId, can, gstOnly } = useAuth();
+  const d = useData('branches', 'registers', 'cash', 'transactions');
+  const today = todayKey();
+  if (!isAdmin && !can('funds.manage')) return null;
+  const hidden = hiddenBillNos(d.transactions, gstOnly);
+  const branches = d.branches.filter((b) => b.active && (!branchId || b.id === branchId));
+  const rows = branches.map((b) => ({ b, s: registerView(d.registers, d.cash, b.id, today, hidden) }));
+  const total = rows.reduce((t, r) => t + (r.s.register ? r.s.balance : 0), 0);
+  const notOpen = rows.filter((r) => !r.s.register).length;
+  const single = rows.length === 1;
+
+  // Goes straight to the Funds page (no popup).
+  return (
+    <Tooltip label={notOpen ? `${notOpen} register${notOpen === 1 ? '' : 's'} not open today` : 'Open Funds'}>
+      <UnstyledButton component={Link} to="/funds" className="hdr-chip hdr-chip--funds" aria-label="Today's funds">
+        <Indicator disabled={!notOpen} color="orange" size={8} offset={2}>
+          <IconCash size={18} stroke={1.7} className="hdr-chip-icon" />
+        </Indicator>
+        <span className="hdr-chip-text">
+          <span className="hdr-chip-label">{single ? 'Funds today' : 'Total funds'}</span>
+          <span className="hdr-chip-value num">{d.loading ? '…' : single && !rows[0].s.register ? 'Not open' : inr(total)}</span>
+        </span>
+      </UnstyledButton>
+    </Tooltip>
   );
 }
 
@@ -162,17 +188,38 @@ function BranchSwitcher() {
       </Badge>
     );
   }
+  const options = [{ value: 'all', label: 'All branches' }, ...branches.map((b) => ({ value: b.id, label: b.active ? b.name : `${b.name} (inactive)` }))];
   return (
-    <Select
-      aria-label="Branch"
-      size="sm"
-      w={{ base: 150, sm: 210 }}
-      value={branchId ?? 'all'}
-      onChange={(v) => setScope(v === 'all' ? null : v)}
-      data={[{ value: 'all', label: 'All branches' }, ...branches.map((b) => ({ value: b.id, label: b.active ? b.name : `${b.name} (inactive)` }))]}
-      leftSection={<IconBuildingStore size={16} />}
-      comboboxProps={{ withinPortal: true }}
-    />
+    <>
+      <Select
+        aria-label="Branch"
+        size="sm"
+        w={{ sm: 170, lg: 200 }}
+        visibleFrom="sm"
+        value={branchId ?? 'all'}
+        onChange={(v) => setScope(v === 'all' ? null : v)}
+        data={options}
+        leftSection={<IconBuildingStore size={16} />}
+        comboboxProps={{ withinPortal: true }}
+        allowDeselect={false}
+      />
+      {/* Phones: an icon that opens the branch list, to keep the bar uncluttered. */}
+      <Menu position="bottom-start" shadow="md">
+        <Menu.Target>
+          <ActionIcon variant={branchId ? 'light' : 'default'} color="gold" size="lg" hiddenFrom="sm" aria-label="Choose branch">
+            <IconBuildingStore size={18} />
+          </ActionIcon>
+        </Menu.Target>
+        <Menu.Dropdown>
+          <Menu.Label>Show data for</Menu.Label>
+          {options.map((o) => (
+            <Menu.Item key={o.value} onClick={() => setScope(o.value === 'all' ? null : o.value)} fw={(branchId ?? 'all') === o.value ? 700 : 400}>
+              {o.label}
+            </Menu.Item>
+          ))}
+        </Menu.Dropdown>
+      </Menu>
+    </>
   );
 }
 
@@ -187,7 +234,7 @@ function SearchSpotlight() {
   const gstCustomerIds = new Set(gstBills.map((t) => t.customerId));
   const customers = gstOnly ? data.customers.filter((c) => gstCustomerIds.has(c.id)) : history ? data.customers : data.customers.filter(isTodayCustomer);
   const transactions = history ? gstBills : data.transactions.filter((t) => isToday(t.createdAt));
-  const estimates = gstOnly ? [] : history ? data.estimates : data.estimates.filter((e) => isToday(e.createdAt));
+  const estimates = history ? data.estimates : data.estimates.filter((e) => isToday(e.createdAt));
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
 
@@ -253,13 +300,13 @@ export function Layout() {
 
   return (
     <AppShell
-      header={{ height: 64 }}
+      header={{ height: { base: 94, sm: 64 } }}
       navbar={{ width: mini ? 72 : 248, breakpoint: 'sm', collapsed: { mobile: !opened } }}
       padding={{ base: 'sm', sm: 'md' }}
       transitionDuration={200}
     >
       <AppShell.Header>
-        <Group h="100%" px="md" justify="space-between" wrap="nowrap" gap="sm">
+        <Group h={64} px="md" justify="space-between" wrap="nowrap" gap="sm">
           <Group gap="sm" wrap="nowrap">
             <Tooltip
               label={isDesktop ? `${mini ? 'Expand' : 'Collapse'} sidebar (${isMac ? '⌘' : 'Ctrl'}+B)` : opened ? 'Close menu' : 'Open menu'}
@@ -286,11 +333,13 @@ export function Layout() {
             <BranchSwitcher />
           </Group>
 
-          <Group gap="sm" wrap="nowrap">
+          <Group gap={8} wrap="nowrap">
             <Box visibleFrom="sm">
               <GoldRates />
             </Box>
+            <FundsChip />
             <Clock />
+            <CalculatorButton />
 
             <Menu width={320} position="bottom-end" shadow="md">
               <Menu.Target>
@@ -318,26 +367,16 @@ export function Layout() {
 
             <Menu width={240} position="bottom-end" shadow="md">
               <Menu.Target>
-                <UnstyledButton>
-                  <Group gap={8} wrap="nowrap">
-                    <Avatar color="gold" radius="xl" size={34}>
-                      {initials(user.name)}
-                    </Avatar>
-                    <Box visibleFrom="sm" style={{ lineHeight: 1.1 }}>
-                      <Text size="sm" fw={600} truncate maw={140}>
-                        {user.name}
-                      </Text>
-                      <Text size="xs" c="dimmed">
-                        {ROLE_LABEL[roleOf(user)]}
-                      </Text>
-                    </Box>
-                    <IconChevronDown size={14} />
-                  </Group>
+                <UnstyledButton aria-label={`Account: ${user.name}`} style={{ borderRadius: '50%' }}>
+                  <Avatar color="gold" radius="xl" size={36}>
+                    {initials(user.name)}
+                  </Avatar>
                 </UnstyledButton>
               </Menu.Target>
               <Menu.Dropdown>
                 <Box px="sm" py={6}>
                   <Text size="sm" fw={600}>{user.name}</Text>
+                  <Text size="xs" c="dimmed">{roleLabel(user, user)}</Text>
                   <Text size="xs" c="dimmed">
                     @{user.username} · {isAdmin ? 'Head office' : branch?.name}
                   </Text>
@@ -361,6 +400,9 @@ export function Layout() {
             </Menu>
           </Group>
         </Group>
+        <Box hiddenFrom="sm">
+          <GoldRates strip />
+        </Box>
       </AppShell.Header>
 
       <AppShell.Navbar>

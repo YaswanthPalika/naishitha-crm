@@ -1,0 +1,6 @@
+# Supabase CLI settings for this project (used by `npm run deploy:api`).
+project_id = "naishitha-crm"
+
+[functions.api]
+# The function checks its own sign-in tokens, so Supabase's key check is switched off.
+verify_jwt = false

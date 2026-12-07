@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Avatar, Badge, Button, Card, Group, SegmentedControl, Text, TextInput, Tooltip, ActionIcon } from '@mantine/core';
-import { IconDownload, IconSearch, IconUserPlus, IconUsers, IconWalk } from '@tabler/icons-react';
+import dayjs from 'dayjs';
+import { Avatar, Badge, Button, Card, Group, SegmentedControl, Select, SimpleGrid, Text, TextInput, Tooltip, ActionIcon } from '@mantine/core';
+import { IconBan, IconDownload, IconIdBadge2, IconSearch, IconUserPlus, IconUsers, IconUserStar, IconWalk } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
 import { useData } from '../data/hooks';
 import { inScope, isGstBill, isToday, isTodayCustomer, kycComplete } from '../data/selectors';
 import { downloadCsv, fmtDate, fmtDateTime, initials, inr } from '../lib/format';
 import { DataTable } from '../components/DataTable';
-import { Empty, PageHeader, SectionCard } from '../components/ui';
+import { Empty, PageHeader, SectionCard, StatCard } from '../components/ui';
 
 export default function Customers() {
   const { branchId, can, gstOnly } = useAuth();
@@ -16,6 +17,7 @@ export default function Customers() {
   const d = useData('customers', 'transactions', 'branches');
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('active');
+  const [kyc, setKyc] = useState('all');
 
   const stats = useMemo(() => {
     const m = {};
@@ -37,10 +39,25 @@ export default function Customers() {
       if (!history && !isTodayCustomer(c)) return false;
       if (gstOnly && !stats[c.id]) return false; // GST admin: customers with a GST bill only
       if (status !== 'all' && c.status !== status) return false;
+      if (kyc === 'pending' && kycComplete(c)) return false;
+      if (kyc === 'complete' && !kycComplete(c)) return false;
+      if (kyc === 'blacklisted' && !c.blacklisted) return false;
       if (!term) return true;
       return [c.name, c.mobile, c.altMobile, c.code, c.city, c.area].some((v) => v?.toLowerCase().includes(term));
     });
-  }, [d.customers, branchId, q, status, history, gstOnly, stats]);
+  }, [d.customers, branchId, q, status, kyc, history, gstOnly, stats]);
+
+  // Summary over everyone this user may see (ignores search / filters).
+  const summary = useMemo(() => {
+    const all = inScope(d.customers, branchId).filter((c) => (history || isTodayCustomer(c)) && (!gstOnly || stats[c.id]));
+    const monthStart = dayjs().startOf('month');
+    return {
+      total: all.length,
+      fresh: all.filter((c) => (history ? dayjs(c.createdAt).isAfter(monthStart) : isToday(c.createdAt))).length,
+      kycPending: all.filter((c) => !kycComplete(c)).length,
+      blacklisted: all.filter((c) => c.blacklisted).length,
+    };
+  }, [d.customers, branchId, history, gstOnly, stats]);
 
   const exportCsv = () =>
     downloadCsv('customers.csv', [
@@ -74,6 +91,13 @@ export default function Customers() {
         }
       />
 
+      <SimpleGrid cols={{ base: 2, md: 4 }} mb="lg">
+        <StatCard label={history ? 'Customers' : 'Customers today'} value={summary.total} icon={IconUsers} loading={d.loading} hint={branchId ? 'This branch' : history ? 'All branches' : undefined} />
+        <StatCard label={history ? 'New this month' : 'New today'} value={summary.fresh} icon={IconUserStar} color="teal" loading={d.loading} />
+        <StatCard label="KYC pending" value={summary.kycPending} icon={IconIdBadge2} color={summary.kycPending ? 'orange' : 'gray'} loading={d.loading} hint="Needed before buying gold" />
+        <StatCard label="Blacklisted" value={summary.blacklisted} icon={IconBan} color={summary.blacklisted ? 'red' : 'gray'} loading={d.loading} />
+      </SimpleGrid>
+
       <Card mb="lg">
         <Group gap="sm" wrap="wrap">
           <TextInput
@@ -90,6 +114,18 @@ export default function Customers() {
               { value: 'active', label: 'Active' },
               { value: 'inactive', label: 'Inactive' },
               { value: 'all', label: 'All' },
+            ]}
+          />
+          <Select
+            w={{ base: '100%', sm: 170 }}
+            value={kyc}
+            onChange={(v) => setKyc(v ?? 'all')}
+            allowDeselect={false}
+            data={[
+              { value: 'all', label: 'Any KYC' },
+              { value: 'complete', label: 'KYC complete' },
+              { value: 'pending', label: 'KYC pending' },
+              { value: 'blacklisted', label: 'Blacklisted' },
             ]}
           />
         </Group>

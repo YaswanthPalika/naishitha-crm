@@ -2,6 +2,8 @@ import { KARATS, TXN_TYPES, idTypeLabel, payoutLabel } from '../config';
 import { useCompany } from '../data/hooks';
 import { fmtDate, fmtTime, maskAccount, maskId, rupeesInWords } from '../lib/format';
 import { Logo } from './Logo';
+import { rateShare } from '../lib/rates';
+import { PhotoImg } from './Photo';
 
 const money = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const g3 = (n) => Number(n || 0).toFixed(3);
@@ -77,7 +79,7 @@ export function Invoice({ doc, customer, branch, sale, by }) {
   // Lines from the Estimates page carry their margin as a % (their "payable" is after margin):
   // rebuild the gold value so the margin can be shown on its own.
   const r2 = (n) => Math.round(n * 100) / 100;
-  const fineOf = (i) => (i.net || 0) * ((i.purity || 0) / 100);
+  const fineOf = (i) => (i.net || 0) * (rateShare(i.purity || 0) / 100);
   const totalFine = items.reduce((t, i) => t + fineOf(i), 0);
   const lines = items.map((i, k) => {
     // Pledge lines have no price of their own: share the release amount by pure-gold weight.
@@ -168,16 +170,8 @@ export function Invoice({ doc, customer, branch, sale, by }) {
                   <>
                     <Row k="Pledge slip no." v={pledge.slipNo} strong />
                     <Row k="Pledged with" v={pledge.institution} />
-                    <Row k="Principal" v={`₹ ${money(pledge.principal)}`} />
-                    <Row k="Interest" v={`₹ ${money(pledge.interest || 0)}`} />
                   </>
-                ) : (
-                  <>
-                    <Row k="Payout" v={payoutLabel(doc.payoutMode)} />
-                    <Row k="Ornaments" v={`${items.length} item(s) · ${g3(tot.net)} g net`} />
-                    <Row k="HSN code" v={COMPANY.hsn} />
-                  </>
-                )}
+                ) : null}
               </tbody>
             </table>
           </div>
@@ -195,7 +189,7 @@ export function Invoice({ doc, customer, branch, sale, by }) {
                 <Row k="PAN" v={customer.pan} />
               </tbody>
             </table>
-            {photo && <img className="iv-photo" src={photo} alt="Customer" />}
+            {photo && <PhotoImg className="iv-photo" src={photo} alt="Customer" />}
           </div>
         </div>
       </section>
@@ -210,14 +204,13 @@ export function Invoice({ doc, customer, branch, sale, by }) {
               <Th className="r" label="Pcs" unit="" />
               <Th className="r" label="Gross wt" unit="g" />
               <Th className="r" label="Stone" unit="g" />
+              <Th className="r" label="Net wt" unit="g" />
               <Th className="c" label="Karat" unit="" />
               <Th className="c" label="Purity" unit="%" />
-              <Th label="Testing" unit="" />
               <Th className="r" label="Rate" unit="₹/g" />
               <Th className="r" label="Gold value" unit="₹" />
               {showGst && <Th className="r" label="GST 3%" unit="₹" />}
-              <Th className="r iv-col-key" label="Net wt" unit="g" />
-              <Th className="r iv-col-key" label="Amount" unit="₹" />
+              <Th className="r" label="Amount" unit="₹" />
             </tr>
           </thead>
           <tbody>
@@ -231,14 +224,13 @@ export function Invoice({ doc, customer, branch, sale, by }) {
                 <td className="r">{i.pcs || 1}</td>
                 <td className="r">{g3(i.gross)}</td>
                 <td className="r">{g3((i.stone || 0) + (i.dust || 0))}</td>
+                <td className="r b">{g3(i.net)}</td>
                 <td className="c">{karatOf(i)}</td>
                 <td className="c">{Number(i.purity || 0).toFixed(2)}</td>
-                <td>{i.test || '—'}</td>
                 <td className="r">{money(i.rate)}</td>
                 <td className="r">{money(i.value)}</td>
                 {showGst && <td className="r">{money(i.gst)}</td>}
-                <td className="r b iv-col-key">{g3(i.net)}</td>
-                <td className="r b iv-col-key">{money(i.final)}</td>
+                <td className="r b">{money(i.final)}</td>
               </tr>
             ))}
           </tbody>
@@ -248,11 +240,11 @@ export function Invoice({ doc, customer, branch, sale, by }) {
               <td className="r">{tot.pcs}</td>
               <td className="r">{g3(tot.gross)}</td>
               <td className="r">{g3(tot.stone)}</td>
-              <td colSpan={4} />
+              <td className="r">{g3(tot.net)}</td>
+              <td colSpan={3} />
               <td className="r">{money(gross)}</td>
               {showGst && <td className="r">{money(gst)}</td>}
-              <td className="r iv-col-key">{g3(tot.net)}</td>
-              <td className="r iv-col-key">{money(doc.amount)}</td>
+              <td className="r">{money(doc.amount)}</td>
             </tr>
           </tfoot>
         </table>

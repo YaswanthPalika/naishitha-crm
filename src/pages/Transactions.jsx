@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
-import { Anchor, Badge, Button, Card, Group, Select, SimpleGrid, Stack, Text, TextInput, Tooltip } from '@mantine/core';
+import { Anchor, Badge, Button, Card, Group, ScrollArea, Select, SimpleGrid, Stack, Text, TextInput, Tooltip } from '@mantine/core';
 import { DatePickerInput } from '@mantine/dates';
-import { IconArrowRight, IconCalendar, IconEye, IconPrinter, IconCash, IconCoins, IconDownload, IconReceipt2, IconScale, IconSearch } from '@tabler/icons-react';
+import { IconArrowRight, IconBuildingStore, IconCalendar, IconEye, IconPrinter, IconCash, IconCoins, IconDownload, IconReceipt2, IconScale, IconSearch } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
 import { useData } from '../data/hooks';
 import { billsFor, inScope } from '../data/selectors';
@@ -16,17 +16,21 @@ const PRESETS = {
   today: () => [todayKey(), todayKey()],
   week: () => [dayjs().subtract(6, 'day').format('YYYY-MM-DD'), todayKey()],
   month: () => [dayjs().startOf('month').format('YYYY-MM-DD'), todayKey()],
+  lastMonth: () => [dayjs().subtract(1, 'month').startOf('month').format('YYYY-MM-DD'), dayjs().subtract(1, 'month').endOf('month').format('YYYY-MM-DD')],
+  all: () => [null, null],
 };
+const PRESET_LABELS = [['today', 'Today'], ['week', '7 days'], ['month', 'This month'], ['lastMonth', 'Last month'], ['all', 'All time']];
 
 export default function Transactions() {
-  const { branchId, can, isAdmin, gstOnly } = useAuth();
+  const { branchId, can, isAdmin, gstOnly, setScope } = useAuth();
   const d = useData('transactions', 'customers', 'branches', 'sales');
   const navigate = useNavigate();
 
   const history = can('history.view');
   // Margin is internal: only the super admin sees it (never the GST admin or branches).
   const superAdmin = isAdmin && !gstOnly;
-  const [pickedRange, setRange] = useState(PRESETS.today());
+  // Head office opens on this month (today alone is usually near-empty across branches).
+  const [pickedRange, setRange] = useState(() => (history ? PRESETS.month() : PRESETS.today()));
   // Branch users can only ever see today's bills; past days are head office only.
   const range = history ? pickedRange : PRESETS.today();
   const [type, setType] = useState('all');
@@ -82,15 +86,34 @@ export default function Transactions() {
   }, [saleRows, d.transactions, branchId, range, type, status, q, customerById, gstOnly]);
 
   const paid = rows.filter((t) => t.status === 'paid');
-  const sum = (f) => paid.reduce((s, t) => s + f(t), 0);
-  const presetActive = Object.entries(PRESETS).find(([, f]) => f().join() === range.join())?.[0];
+  const sum = (f, list = paid) => list.reduce((s, t) => s + (Number(f(t)) || 0), 0);
+  const presetActive = Object.entries(PRESETS).find(([, f]) => f().join() === (range ?? []).join())?.[0];
+  const inProgress = rows.filter((t) => t.kind === 'sale').length;
+  const cancelled = rows.filter((t) => t.status === 'cancelled').length;
+  const payoutHint = superAdmin ? `Margin ${inr(sum((t) => t.marginAmount))}` : gstOnly ? `GST withheld ${inr(sum((t) => t.gstAmount))}` : undefined;
+
+  // Head office on "All branches": how each branch did in the filtered period. Click a row to switch to it.
+  const byBranch = useMemo(() => {
+    if (branchId || !history) return [];
+    const m = {};
+    for (const t of paid) {
+      const b = (m[t.branchId] ??= { id: t.branchId, bills: 0, net: 0, amount: 0, margin: 0, gst: 0 });
+      b.bills += 1;
+      b.net += Number(t.netWeight) || 0;
+      b.amount += Number(t.amount) || 0;
+      b.margin += Number(t.marginAmount) || 0;
+      b.gst += Number(t.gstAmount) || 0;
+    }
+    return Object.values(m);
+  }, [paid, branchId, history]);
 
   const exportCsv = () =>
-    downloadCsv(`transactions-${range[0]}-to-${range[1]}.csv`, [
-      ['Bill no', 'Date', 'Branch', 'Customer', 'Mobile', 'Type', 'Gross (g)', 'Net (g)', 'Amount', 'Payout mode', 'Cash', 'Account', 'Status'],
+    downloadCsv(`transactions-${range[0] ?? 'start'}-to-${range[1] ?? todayKey()}.csv`, [
+      ['Bill no', 'Date', 'Branch', 'Customer', 'Mobile', 'Type', 'Gross (g)', 'Net (g)', 'Amount', ...(superAdmin ? ['Margin'] : []), ...(isAdmin ? ['GST'] : []), 'Payout mode', 'Cash', 'Account', 'Status'],
       ...rows.map((t) => [
         t.billNo || t.ref, fmtDateTime(t.createdAt), branchById[t.branchId]?.name, customerById[t.customerId]?.name, customerById[t.customerId]?.mobile,
-        TXN_TYPES[t.type], t.grossWeight, t.netWeight, t.amount, payoutLabel(t.payoutMode), t.cashAmount, t.accountAmount, t.kind === 'sale' ? SALE_STATUS[t.status].label : t.status,
+        TXN_TYPES[t.type], t.grossWeight, t.netWeight, t.amount, ...(superAdmin ? [t.marginAmount ?? 0] : []), ...(isAdmin ? [t.gstAmount ?? 0] : []),
+        payoutLabel(t.payoutMode), t.cashAmount, t.accountAmount, t.kind === 'sale' ? SALE_STATUS[t.status].label : t.status,
       ]),
     ]);
 
@@ -99,7 +122,7 @@ export default function Transactions() {
     <>
       <PageHeader
         title="Transactions"
-        subtitle={history ? 'Bills, and sales waiting for approval or billing. Filter by date, type, status or customer.' : `Today's bills and sales in progress · ${dayjs().format('DD MMM YYYY')}. Older ones are available to head office.`}
+        subtitle={history ? `Bills, and sales waiting for approval or billing${branchId ? '' : ' across all branches'}. Filter by date, type, status or customer.` : `Today's bills and sales in progress · ${dayjs().format('DD MMM YYYY')}. Older ones are available to head office.`}
         actions={
           <Button variant="default" leftSection={<IconDownload size={16} />} onClick={exportCsv} disabled={!rows.length}>
             Export CSV
@@ -117,35 +140,35 @@ export default function Transactions() {
               label="Date range"
               leftSection={<IconCalendar size={16} />}
               value={range}
-              onChange={(v) => setRange(v)}
+              placeholder="All dates"
+              clearable
+              onChange={(v) => setRange(v ?? [null, null])}
               maxDate={todayKey()}
               valueFormat="DD MMM YYYY"
               w={{ base: '100%', sm: 270 }}
               allowSingleDateInRange
             />
-            <Button.Group>
-              {[
-                ['today', 'Today'],
-                ['week', '7 days'],
-                ['month', 'This month'],
-              ].map(([k, label]) => (
-                <Button key={k} variant={presetActive === k ? 'light' : 'default'} onClick={() => setRange(PRESETS[k]())}>
-                  {label}
-                </Button>
-              ))}
-            </Button.Group>
+            <ScrollArea type="never" maw="100%">
+              <Button.Group>
+                {PRESET_LABELS.map(([k, label]) => (
+                  <Button key={k} variant={presetActive === k ? 'light' : 'default'} onClick={() => setRange(PRESETS[k]())}>
+                    {label}
+                  </Button>
+                ))}
+              </Button.Group>
+            </ScrollArea>
             </>
             )}
             <Select
               label="Type"
-              w={170}
+              w={{ base: 'calc(50% - 6px)', sm: 170 }}
               value={type}
               onChange={setType}
               data={[{ value: 'all', label: 'All types' }, ...Object.entries(TXN_TYPES).map(([value, label]) => ({ value, label }))]}
             />
             <Select
               label="Status"
-              w={180}
+              w={{ base: 'calc(50% - 6px)', sm: 180 }}
               value={status}
               onChange={setStatus}
               data={[
@@ -162,11 +185,37 @@ export default function Transactions() {
         </Card>
 
         <SimpleGrid cols={{ base: 2, lg: 4 }}>
-          <StatCard label="Paid bills" value={paid.length} icon={IconReceipt2} color="teal" loading={d.loading} />
-          <StatCard label="Net gold" value={grams(sum((t) => t.netWeight))} icon={IconScale} loading={d.loading} />
-          <StatCard label="Total payout" value={inr(sum((t) => t.amount))} icon={IconCoins} color="green" loading={d.loading} />
+          <StatCard
+            label="Paid bills"
+            value={paid.length}
+            hint={[inProgress && `${inProgress} in progress`, cancelled && `${cancelled} cancelled`].filter(Boolean).join(' · ') || undefined}
+            icon={IconReceipt2}
+            color="teal"
+            loading={d.loading}
+          />
+          <StatCard label="Net gold" value={grams(sum((t) => t.netWeight))} hint={`Gross ${grams(sum((t) => t.grossWeight))}`} icon={IconScale} loading={d.loading} />
+          <StatCard label="Total payout" value={inr(sum((t) => t.amount))} hint={payoutHint} icon={IconCoins} color="green" loading={d.loading} />
           <StatCard label="Paid in cash" value={inr(sum((t) => t.cashAmount))} hint={`${inr(sum((t) => t.accountAmount))} to bank accounts`} icon={IconCash} color="blue" loading={d.loading} />
         </SimpleGrid>
+
+        {byBranch.length > 1 && (
+          <SectionCard title="By branch" icon={IconBuildingStore} padding={0}>
+            <DataTable
+              rows={byBranch}
+              minWidth={560}
+              initialSort={{ key: 'amount', dir: 'desc' }}
+              onRowClick={(b) => setScope(b.id)}
+              columns={[
+                { key: 'branch', header: 'Branch', mobile: 'title', sort: (b) => branchById[b.id]?.name, render: (b) => <Text size="sm" fw={500}>{branchById[b.id]?.name ?? '—'}</Text> },
+                { key: 'bills', header: 'Paid bills', align: 'right', sort: (b) => b.bills, render: (b) => <span className="num">{b.bills}</span> },
+                { key: 'net', header: 'Net gold', align: 'right', sort: (b) => b.net, render: (b) => <span className="num">{grams(b.net)}</span> },
+                { key: 'amount', header: 'Payout', align: 'right', sort: (b) => b.amount, render: (b) => <Text size="sm" fw={600} className="num">{inr(b.amount)}</Text> },
+                { key: 'margin', header: 'Margin', align: 'right', hidden: !superAdmin, sort: (b) => b.margin, render: (b) => <Text size="sm" className="num" c="orange.8">{inr(b.margin)}</Text> },
+                { key: 'gst', header: 'GST withheld', align: 'right', hidden: !gstOnly, sort: (b) => b.gst, render: (b) => <span className="num">{inr(b.gst)}</span> },
+              ]}
+            />
+          </SectionCard>
+        )}
 
         <SectionCard title={`${rows.length} transaction(s)`} icon={IconReceipt2} padding={0}>
           <DataTable
@@ -174,7 +223,7 @@ export default function Transactions() {
             rows={rows}
             minWidth={1000}
             initialSort={{ key: 'date', dir: 'desc' }}
-            empty={<Empty icon={IconReceipt2} title="No bills for this filter" description="Try a wider date range." />}
+            empty={<Empty icon={IconReceipt2} title="No bills for this filter" description={history ? 'Try a wider date range, or All time.' : 'No bills yet today.'} />}
             columns={[
               {
                 key: 'bill',
@@ -194,6 +243,7 @@ export default function Transactions() {
               {
                 key: 'customer',
                 header: 'Customer',
+                mobile: 'title',
                 sort: (t) => customerById[t.customerId]?.name,
                 render: (t) => (
                   <>
@@ -228,6 +278,7 @@ export default function Transactions() {
               {
                 key: 'status',
                 header: 'Status',
+                mobile: 'badge',
                 render: (t) =>
                   t.kind === 'sale' ? (
                     <Tooltip label={t.decisionNote || ''} disabled={!t.decisionNote} multiline w={240}>
@@ -249,6 +300,8 @@ export default function Transactions() {
                   t.kind === 'sale' ? (
                     isAdmin && t.status === 'pending' ? (
                       <Button size="xs" variant="light" onClick={() => navigate('/admin/approvals')}>Review</Button>
+                    ) : isAdmin && t.status === 'approved' && t.type !== 'pledge_release' ? (
+                      <Button size="xs" color="green" onClick={() => navigate('/admin/payments')}>Pay</Button>
                     ) : (
                       <Button size="xs" variant={t.status === 'approved' ? 'filled' : 'light'} rightSection={<IconArrowRight size={14} />} onClick={() => navigate(`/transactions/${t.id}`)}>
                         Continue

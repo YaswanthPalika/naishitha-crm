@@ -1,0 +1,23 @@
+// Every collection (table) the app stores. Shared by the browser demo database and the live server.
+export const COLLECTIONS = [
+  'branches',
+  'users',
+  'customers',
+  'estimates',
+  'transactions',
+  'visits',
+  'leads',
+  'enquiries',
+  'renewals',
+  'recoveries',
+  'registers',
+  'cash',
+  'attendance',
+  'messages',
+  'rates',
+  'sales',
+  'audit',
+  'ornaments',
+  'settings',
+  'dispatches',
+];
