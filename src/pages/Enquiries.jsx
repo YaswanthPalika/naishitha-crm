@@ -11,7 +11,7 @@ import {
 import { useAuth } from '../auth/AuthContext';
 import { useAction, useData, useOrnamentNames } from '../data/hooks';
 import { saveWalkIn, updateEnquiry } from '../data/services';
-import { digits, isMobile } from '../lib/validators';
+import { isMobile, mobileDigits } from '../lib/validators';
 import { useWorkingBranch } from '../components/pickers';
 import { inScope } from '../data/selectors';
 import { fmtDate, fmtTime, inr, todayKey } from '../lib/format';
@@ -86,7 +86,7 @@ function NewEnquiryModal({ customers, onClose }) {
             inputMode="numeric"
             leftSection={<IconPhone size={16} />}
             value={v.mobile}
-            onChange={(e) => set('mobile')(digits(e.currentTarget.value, 10))}
+            onChange={(e) => set('mobile')(mobileDigits(e.currentTarget.value))}
             error={v.mobile.length === 10 && !validMobile ? 'Not a valid mobile' : null}
             data-autofocus
           />

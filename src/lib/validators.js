@@ -10,3 +10,13 @@ export const mobileError = (v, required = true) => {
 
 /** Keeps only digits, capped at `max` characters. */
 export const digits = (v, max = 10) => String(v ?? '').replace(/\D/g, '').slice(0, max);
+
+/**
+ * Indian mobile number as typed or autofilled: browsers often fill "09876543210" or "+91 98765 43210".
+ * Drops the leading 0s and a +91 country code so all 10 digits are kept.
+ */
+export function mobileDigits(v) {
+  let d = String(v ?? '').replace(/\D/g, '').replace(/^0+/, '');
+  if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+  return d.slice(0, 10);
+}

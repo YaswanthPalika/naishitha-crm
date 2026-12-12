@@ -10,7 +10,7 @@ import { useAction, useData } from '../data/hooks';
 import { logLeadCall, saveLead } from '../data/services';
 import { inScope } from '../data/selectors';
 import { fmtDateTime, fromNow } from '../lib/format';
-import { digits, isMobile } from '../lib/validators';
+import { isMobile, mobileDigits } from '../lib/validators';
 import { LEAD_SOURCES, LEAD_STATUSES, leadStatus } from '../config';
 import { BranchSelect } from '../components/pickers';
 import { DataTable } from '../components/DataTable';
@@ -53,7 +53,7 @@ function LeadModal({ lead, onClose }) {
           {!scopeBranch && <BranchSelect {...form.getInputProps('branchId')} onChange={(b) => form.setValues({ branchId: b, assignedTo: null })} withAsterisk />}
           <SimpleGrid cols={{ base: 1, sm: 2 }}>
             <TextInput label="Name" withAsterisk {...form.getInputProps('name')} />
-            <TextInput label="Mobile" withAsterisk inputMode="numeric" {...form.getInputProps('mobile')} onChange={(e) => form.setFieldValue('mobile', digits(e.currentTarget.value))} />
+            <TextInput label="Mobile" withAsterisk inputMode="numeric" {...form.getInputProps('mobile')} onChange={(e) => form.setFieldValue('mobile', mobileDigits(e.currentTarget.value))} />
             <Select label="Source" withAsterisk data={LEAD_SOURCES} searchable {...form.getInputProps('source')} />
             <Select label="Status" data={LEAD_STATUSES.map(({ value, label }) => ({ value, label }))} {...form.getInputProps('status')} />
             <Select label="Assigned to" placeholder="Unassigned" data={staff} clearable allowDeselect {...form.getInputProps('assignedTo')} />

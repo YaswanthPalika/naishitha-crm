@@ -27,7 +27,7 @@ import { PhotoInput } from '../components/PhotoInput';
 import {
   SALE_STATUS, TXN_TYPES, HALLMARK_OPTIONS, ID_TYPES, PAN_THRESHOLD, PAYOUT_MODES, RELATIONS, TXN_MODELS, WALKIN_TYPES,
 } from '../config';
-import { digits, isGstin, isMobile, isPan } from '../lib/validators';
+import { isGstin, isMobile, isPan, mobileDigits } from '../lib/validators';
 import { fmtDateTime, inr, todayKey } from '../lib/format';
 
 const EMPTY = {
@@ -122,7 +122,7 @@ export default function WalkIn() {
   const { branchId: scopeBranch } = useAuth();
   const save = useAction(saveWalkIn, { success: (c) => `Walk-in saved for ${c.name}` });
 
-  const [mobile, setMobile] = useState(() => digits(params.get('mobile') ?? '', 10));
+  const [mobile, setMobile] = useState(() => mobileDigits(params.get('mobile')));
   const [mobileErr, setMobileErr] = useState(null);
   const [lookup, setLookup] = useState(null); // { mobile, customer | null }
   const [searching, setSearching] = useState(false);
@@ -194,7 +194,7 @@ export default function WalkIn() {
 
   // Look the customer up automatically as soon as 10 valid digits are typed.
   const onMobileChange = (value) => {
-    const m = digits(value, 10);
+    const m = mobileDigits(value);
     setMobile(m);
     setMobileErr(null);
     clearTimeout(timer.current);
@@ -370,6 +370,23 @@ export default function WalkIn() {
     });
   };
 
+  /**
+   * "Did the customer bring gold today?" Switching between Yes and "No, only enquiry" starts the visit
+   * details below afresh, so nothing typed for one answer is carried into the other.
+   * (With a sale already open the answer only changes the label; the sale keeps its details.)
+   */
+  const VISIT_FIELDS = ['txnModel', 'ornamentType', 'grossWeight', 'pieces', 'hallmark', 'walkInType', 'ornamentPhotos', 'slipPhotos', 'noGoldReason', 'noGoldNote', 'followUpDate'];
+  const changeBroughtGold = (next) => {
+    if (next === form.values.broughtGold) return;
+    if (sale) {
+      form.setFieldValue('broughtGold', next);
+      return;
+    }
+    const fresh = Object.fromEntries(VISIT_FIELDS.map((k) => [k, EMPTY[k]]));
+    form.setValues({ ...form.values, ...fresh, broughtGold: next, payoutMode: lookup?.customer?.payoutMode || 'cash' });
+    for (const k of [...VISIT_FIELDS, 'broughtGold', 'payoutMode']) form.clearFieldError(k);
+  };
+
   const existing = lookup?.customer;
   const v = form.values;
   const ornamentNames = useOrnamentNames(v.ornamentType);
@@ -523,8 +540,8 @@ export default function WalkIn() {
   const phone = (field) => ({
     ...form.getInputProps(field),
     inputMode: 'numeric',
-    maxLength: 10,
-    onChange: (e) => form.setFieldValue(field, digits(e.currentTarget.value, 10)),
+    // No maxLength: autofill like "09876543210" would lose its last digit before we could drop the 0.
+    onChange: (e) => form.setFieldValue(field, mobileDigits(e.currentTarget.value)),
   });
 
   const statusBadge = searching ? (
@@ -691,7 +708,7 @@ export default function WalkIn() {
                   <TextInput label="GSTIN" placeholder="Business customers" maxLength={15} {...upper('gstin')} />
                 </SimpleGrid>
                 <Divider my="sm" />
-                <Radio.Group label="Did the customer bring gold today?" withAsterisk {...form.getInputProps('broughtGold')}>
+                <Radio.Group label="Did the customer bring gold today?" withAsterisk {...form.getInputProps('broughtGold')} onChange={changeBroughtGold}>
                   <Group gap="md" mt={4}>
                     <Radio value="yes" label="Yes" color="green" />
                     <Radio value="no" label="No, only enquiry" color="red" />
@@ -716,7 +733,8 @@ export default function WalkIn() {
           )}
 
           <Collapse expanded={gold === 'yes' || gold === 'no'}>
-            <Paper withBorder p="sm" mt="md" radius="md" className="intake-box">
+            {/* key: a fresh box (photo pickers included) each time the answer changes */}
+            <Paper key={sale ? 'sale' : gold ?? 'none'} withBorder p="sm" mt="md" radius="md" className="intake-box fade-in">
               <Group gap={6} mb="xs">
                 <IconDiamond size={16} color="var(--mantine-primary-color-filled)" />
                 <Text size="sm" fw={600}>{gold === 'no' ? 'What gold do they plan to sell?' : 'What gold did they bring?'}</Text>

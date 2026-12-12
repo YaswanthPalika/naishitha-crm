@@ -8,7 +8,7 @@ import { useAction, useData } from '../../data/hooks';
 import { createBranch, setBranchActive, updateBranch } from '../../data/services';
 import { billsFor, isToday, hiddenBillNos, registerView } from '../../data/selectors';
 import { fmtDate, fyYear, inr, todayKey } from '../../lib/format';
-import { digits, isGstin, isMobile } from '../../lib/validators';
+import { isGstin, isMobile, mobileDigits } from '../../lib/validators';
 import { DataTable } from '../../components/DataTable';
 import { Empty, FormModal, PageHeader, SectionCard } from '../../components/ui';
 
@@ -104,7 +104,7 @@ function BranchModal({ branch, onClose }) {
               {form.values.withManager && (
                 <SimpleGrid cols={{ base: 1, sm: 2 }}>
                   <TextInput label="Manager name" withAsterisk {...form.getInputProps('managerName')} />
-                  <TextInput label="Mobile" {...form.getInputProps('managerPhone')} onChange={(e) => form.setFieldValue('managerPhone', digits(e.currentTarget.value))} />
+                  <TextInput label="Mobile" {...form.getInputProps('managerPhone')} onChange={(e) => form.setFieldValue('managerPhone', mobileDigits(e.currentTarget.value))} />
                   <TextInput label="Username" withAsterisk {...form.getInputProps('managerUsername')} onChange={(e) => form.setFieldValue('managerUsername', e.currentTarget.value.toLowerCase())} />
                   <PasswordInput label="Temporary password" withAsterisk {...form.getInputProps('managerPassword')} />
                 </SimpleGrid>

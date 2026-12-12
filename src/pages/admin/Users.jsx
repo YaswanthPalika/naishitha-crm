@@ -14,7 +14,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { useAction, useData } from '../../data/hooks';
 import { createUser, setUserActive, updateUser } from '../../data/services';
 import { initials, fmtDate, fmtDateTime, grams, inr, maskAccount, todayKey } from '../../lib/format';
-import { digits, isMobile } from '../../lib/validators';
+import { digits, isMobile, mobileDigits } from '../../lib/validators';
 import { PERF_PERIODS, performanceByUser, tenure } from '../../lib/staffPerformance';
 import { roleLabels, roleOf } from '../../config';
 import { BranchSelect } from '../../components/pickers';
@@ -89,7 +89,7 @@ function UserModal({ existing, onClose }) {
           <FormSection title="Login & role">
             <SimpleGrid cols={{ base: 1, sm: 2 }}>
               <TextInput label="Full name" withAsterisk {...form.getInputProps('name')} />
-              <TextInput label="Mobile" inputMode="numeric" {...form.getInputProps('phone')} onChange={(e) => form.setFieldValue('phone', digits(e.currentTarget.value))} />
+              <TextInput label="Mobile" inputMode="numeric" {...form.getInputProps('phone')} onChange={(e) => form.setFieldValue('phone', mobileDigits(e.currentTarget.value))} />
               <TextInput label="Username" withAsterisk {...form.getInputProps('username')} onChange={(e) => form.setFieldValue('username', e.currentTarget.value.toLowerCase())} />
               <PasswordInput
                 label={existing ? 'New password' : 'Password'}
@@ -131,7 +131,7 @@ function UserModal({ existing, onClose }) {
                 label="Emergency contact mobile"
                 inputMode="numeric"
                 {...form.getInputProps('emergencyContact.phone')}
-                onChange={(e) => form.setFieldValue('emergencyContact.phone', digits(e.currentTarget.value))}
+                onChange={(e) => form.setFieldValue('emergencyContact.phone', mobileDigits(e.currentTarget.value))}
               />
             </SimpleGrid>
           </FormSection>

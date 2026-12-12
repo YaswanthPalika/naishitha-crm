@@ -16,7 +16,7 @@ import { useAction, useData } from '../data/hooks';
 import { blacklistCustomer, removeFromBlacklist, setCustomerStatus, updateCustomer } from '../data/services';
 import { isGstBill, isToday, isTodayCustomer, kycComplete } from '../data/selectors';
 import { fmtDate, fmtDateTime, grams, initials, inr, maskAccount } from '../lib/format';
-import { digits, isGstin, isIfsc, isMobile, isPan } from '../lib/validators';
+import { digits, isGstin, isIfsc, isMobile, isPan, mobileDigits } from '../lib/validators';
 import { ESTIMATE_STATUS, ID_TYPES, LEAD_SOURCES, PAYOUT_MODES, RELATIONS, RENEWAL_STATUS, TXN_TYPES, idTypeLabel, payoutLabel } from '../config';
 import { DataTable } from '../components/DataTable';
 import { Empty, FormModal, InfoRow, PageHeader, SectionCard, StatCard, StatusBadge } from '../components/ui';
@@ -62,6 +62,7 @@ function EditCustomerModal({ customer, opened, onClose }) {
   });
   const upper = (k) => ({ ...form.getInputProps(k), onChange: (e) => form.setFieldValue(k, e.currentTarget.value.toUpperCase()) });
   const num = (k, max) => ({ ...form.getInputProps(k), onChange: (e) => form.setFieldValue(k, digits(e.currentTarget.value, max)) });
+  const mob = (k) => ({ ...form.getInputProps(k), inputMode: 'numeric', onChange: (e) => form.setFieldValue(k, mobileDigits(e.currentTarget.value)) });
 
   return (
     <Modal opened={opened} onClose={onClose} title="Edit customer" size="xl">
@@ -85,8 +86,8 @@ function EditCustomerModal({ customer, opened, onClose }) {
           <Text fw={600} size="sm">Personal</Text>
           <SimpleGrid cols={{ base: 1, sm: 3 }}>
             <TextInput label="Full name" withAsterisk {...form.getInputProps('name')} />
-            <TextInput label="Mobile" withAsterisk {...num('mobile', 10)} />
-            <TextInput label="Alternate mobile" {...num('altMobile', 10)} />
+            <TextInput label="Mobile" withAsterisk {...mob('mobile')} />
+            <TextInput label="Alternate mobile" {...mob('altMobile')} />
             <TextInput label="Area" {...form.getInputProps('area')} />
             <TextInput label="City" {...form.getInputProps('city')} />
             <TextInput label="State" {...form.getInputProps('state')} />
@@ -109,7 +110,7 @@ function EditCustomerModal({ customer, opened, onClose }) {
           <SimpleGrid cols={{ base: 1, sm: 3 }}>
             <TextInput label="Name" {...form.getInputProps('nomineeName')} />
             <Select label="Relationship" data={RELATIONS} clearable allowDeselect {...form.getInputProps('nomineeRelation')} />
-            <TextInput label="Mobile" {...num('nomineePhone', 10)} />
+            <TextInput label="Mobile" {...mob('nomineePhone')} />
           </SimpleGrid>
           <Divider />
           <Text fw={600} size="sm">Bank account</Text>
