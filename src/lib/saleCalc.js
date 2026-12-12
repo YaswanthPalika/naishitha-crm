@@ -101,11 +101,17 @@ export function pledgeCalc(p = {}, rate24 = 0) {
 export function saleSummary({ items = [], marginAmount = 0, gstWithheld = false, approvedAmount = null, txnModel, pledge, rate24 }) {
   const t = itemTotals(items);
   if (txnModel === 'pledge_release') {
-    // The amount is the release (principal + interest), not the ornament value.
+    // Purchase price = release paid to the lender (principal + interest, as approved) + balance paid to the
+    // customer (entered when the gold is re-checked). The lender is always paid in full, so withheld GST comes
+    // out of the balance; with no balance (older pledges) it comes out of the release, as before.
     const pc = pledgeCalc(pledge, rate24);
-    const final = approvedAmount != null ? round2(num(approvedAmount)) : pc.release;
+    const release = approvedAmount != null ? round2(num(approvedAmount)) : pc.release;
+    const balance = round2(Math.max(0, num(pledge?.balance)));
+    const final = round2(release + balance);
     const gst = gstWithheld ? round2((final * GST_PCT) / 100) : 0;
-    return { ...t, calculated: pc.release, margin: 0, offer: pc.release, final, gst, payable: round2(final - gst), pledge: pc };
+    const releasePaid = balance > 0 ? release : round2(release - gst);
+    const balancePaid = balance > 0 ? round2(balance - gst) : 0;
+    return { ...t, calculated: pc.release, margin: 0, offer: pc.release, release, balance, releasePaid, balancePaid, final, gst, payable: round2(final - gst), pledge: pc };
   }
   const margin = round2(Math.min(Math.max(0, num(marginAmount)), t.amount));
   const offer = round2(t.amount - margin);

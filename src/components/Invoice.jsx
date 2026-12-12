@@ -113,6 +113,46 @@ export function Invoice({ doc, customer, branch, sale, by }) {
   const branchLine = `${(branch?.name ?? '').trim()} branch`;
   const idText = customer.idType ? `${idTypeLabel(customer.idType)} · ${customer.idType === 'pan' ? customer.idNumber : maskId(customer.idNumber)}` : '';
 
+  // Gold in pledge: the price is the release paid to the lender + the balance paid to the customer.
+  // Bills made before the balance existed only have the release (the whole price).
+  const lender = doc.lender || pledge?.institution || 'the lender';
+  const release = doc.releaseAmount ?? gross;
+  const balance = doc.balanceAmount ?? 0;
+  const releasePaid = doc.releasePaid ?? (balance > 0 ? release : r2(release - gst));
+  const balancePaid = doc.balancePaid ?? 0;
+  let pledgeRows = [];
+  let gold = null;
+  if (pledge) {
+    const uniq = (list) => [...new Set(list.filter(Boolean))];
+    const karats = uniq(items.map(karatOf));
+    const purities = uniq(items.map((i) => Number(i.purity || 0).toFixed(2)));
+    gold = items.length
+      ? {
+          ornament: uniq(items.map((i) => i.ornament)).join(', '),
+          pcs: tot.pcs,
+          gross: tot.gross,
+          stone: tot.stone,
+          net: tot.net,
+          karat: karats.length === 1 ? karats[0] : 'Mixed',
+          purity: purities.length === 1 ? purities[0] : 'Mixed',
+        }
+      : {
+          ornament: 'Pledged gold (as per slip)',
+          pcs: null,
+          gross: Number(pledge.gross) || 0,
+          stone: 0,
+          net: Number(pledge.gross) || 0,
+          karat: pledge.karat ? `${pledge.karat}K` : '—',
+          purity: Number(pledge.purity || 0).toFixed(2),
+        };
+    // The lender is paid in full, so withheld GST comes out of the balance (or the release when there is none).
+    const gstOnBalance = balance > 0;
+    pledgeRows = [
+      { particular: 'Pledge release', note: `Paid to ${lender}`, gold, value: release, gst: gstOnBalance ? 0 : gst, final: releasePaid },
+      ...(balance > 0 ? [{ particular: 'Balance amount', note: 'Paid to customer', gold: null, value: balance, gst, final: balancePaid }] : []),
+    ];
+  }
+
   return (
     <div className="iv">
       {doc.status === 'cancelled' && <div className="iv-stamp">CANCELLED</div>}
@@ -167,8 +207,79 @@ export function Invoice({ doc, customer, branch, sale, by }) {
         {photo && <PhotoImg className="iv-photo" src={photo} alt="Customer" />}
       </section>
 
+      {/* ── Pledge: one row for the release paid to the lender, one for the balance paid to the customer ─── */}
+      {pledge && (
+        <table className="iv-items">
+          <thead>
+            <tr>
+              <Th label="Particulars" unit="" />
+              <Th label="Gold ornament" unit="" />
+              <Th className="r" label="Pcs" unit="" />
+              <Th className="r" label="Gross wt" unit="g" />
+              <Th className="r" label="Stone" unit="g" />
+              <Th className="r" label="Net wt" unit="g" />
+              <Th className="c" label="Karat" unit="" />
+              <Th className="c" label="Purity" unit="%" />
+              <Th className="r" label="Value" unit="₹" />
+              {showGst && <Th className="r" label="GST 3%" unit="₹" />}
+              <Th className="r" label="Amount" unit="₹" />
+            </tr>
+          </thead>
+          <tbody>
+            {pledgeRows.map((row) => (
+              <tr key={row.particular}>
+                <td>
+                  <div className="b">{row.particular}</div>
+                  <small>{row.note}</small>
+                </td>
+                {row.gold ? (
+                  <>
+                    <td>
+                      <div className="b">{row.gold.ornament}</div>
+                      <small>HSN {COMPANY.hsn}</small>
+                    </td>
+                    <td className="r">{row.gold.pcs ?? '—'}</td>
+                    <td className="r">{g3(row.gold.gross)}</td>
+                    <td className="r">{g3(row.gold.stone)}</td>
+                    <td className="r b">{g3(row.gold.net)}</td>
+                    <td className="c">{row.gold.karat}</td>
+                    <td className="c">{row.gold.purity}</td>
+                  </>
+                ) : (
+                  <>
+                    <td><small>For the same gold, after the release</small></td>
+                    <td className="r">—</td>
+                    <td className="r">—</td>
+                    <td className="r">—</td>
+                    <td className="r">—</td>
+                    <td className="c">—</td>
+                    <td className="c">—</td>
+                  </>
+                )}
+                <td className="r">{money(row.value)}</td>
+                {showGst && <td className="r">{money(row.gst)}</td>}
+                <td className="r b">{money(row.final)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colSpan={2}>Total purchase price</td>
+              <td className="r">{gold?.pcs ?? '—'}</td>
+              <td className="r">{g3(gold?.gross)}</td>
+              <td className="r">{g3(gold?.stone)}</td>
+              <td className="r">{g3(gold?.net)}</td>
+              <td colSpan={2} />
+              <td className="r">{money(gross)}</td>
+              {showGst && <td className="r">{money(gst)}</td>}
+              <td className="r">{money(doc.amount)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      )}
+
       {/* ── Items ─────────────────────────────── */}
-      {items.length > 0 && (
+      {!pledge && items.length > 0 && (
         <table className="iv-items">
           <thead>
             <tr>
@@ -230,18 +341,42 @@ export function Invoice({ doc, customer, branch, sale, by }) {
           </div>
           <table className="iv-kv iv-pay">
             <tbody>
-              <Row k="Payment mode" v={payoutLabel(doc.payoutMode)} />
-              {doc.cashAmount > 0 && <Row k="Paid in cash" v={`₹ ${money(doc.cashAmount)}`} />}
-              {doc.accountAmount > 0 && <Row k="Bank transfer" v={`₹ ${money(doc.accountAmount)}`} />}
-              {doc.accountAmount > 0 && bank && <Row k="To account" v={`${bank.holder ? `${bank.holder} · ` : ''}${bank.bankName} ${maskAccount(bank.accountNo)}${bank.ifsc ? ` · ${bank.ifsc}` : ''}`} />}
+              {pledge ? (
+                <>
+                  <Row k="Release paid by" v={`${doc.cashAmount > 0 ? 'Cash' : 'Bank transfer'} · ₹ ${money(releasePaid)}`} />
+                  {doc.accountAmount > 0 && bank && <Row k="To account" v={`${bank.holder ? `${bank.holder} · ` : ''}${bank.bankName} ${maskAccount(bank.accountNo)}${bank.ifsc ? ` · ${bank.ifsc}` : ''}`} />}
+                  {balance > 0 && <Row k="Balance paid by" v={`${doc.cashAmount > 0 ? 'Cash' : 'Bank transfer'} · ₹ ${money(balancePaid)} to the customer`} />}
+                </>
+              ) : (
+                <>
+                  <Row k="Payment mode" v={payoutLabel(doc.payoutMode)} />
+                  {doc.cashAmount > 0 && <Row k="Paid in cash" v={`₹ ${money(doc.cashAmount)}`} />}
+                  {doc.accountAmount > 0 && <Row k="Bank transfer" v={`₹ ${money(doc.accountAmount)}`} />}
+                  {doc.accountAmount > 0 && bank && <Row k="To account" v={`${bank.holder ? `${bank.holder} · ` : ''}${bank.bankName} ${maskAccount(bank.accountNo)}${bank.ifsc ? ` · ${bank.ifsc}` : ''}`} />}
+                </>
+              )}
             </tbody>
           </table>
         </div>
 
         <table className="iv-totals">
           <tbody>
+            {pledge && (
+              <>
+                <tr>
+                  <th>Release paid to {lender}</th>
+                  <td>₹ {money(releasePaid)}</td>
+                </tr>
+                {balance > 0 && (
+                  <tr>
+                    <th>Balance paid to customer</th>
+                    <td>₹ {money(balancePaid)}</td>
+                  </tr>
+                )}
+              </>
+            )}
             <tr className="iv-grand">
-              <th>{pledge ? 'Release paid' : 'Net amount paid'}</th>
+              <th>{pledge ? 'Total amount paid' : 'Net amount paid'}</th>
               <td>₹ {money(doc.amount)}</td>
             </tr>
           </tbody>
@@ -252,8 +387,20 @@ export function Invoice({ doc, customer, branch, sale, by }) {
 
       {/* ── Declaration, terms, signatures ─────────────────────────────── */}
       <section className="iv-declare">
-        <b>Declaration by the customer.</b> I, {customer.name}, confirm that the ornaments described above are my own property, that I have
-        willingly {pledge ? 'had them released and handed over' : 'sold them'} to {COMPANY.name}, and that I have received the amount stated above.
+        <b>Declaration by the customer.</b>{' '}
+        {pledge ? (
+          <>
+            I, {customer.name}, confirm that the ornaments described above are my own property and were pledged with {lender}
+            {pledge.slipNo ? ` (slip no. ${pledge.slipNo})` : ''}; that {COMPANY.name} paid ₹ {money(releasePaid)} to {lender} on my behalf to release them;
+            that I have willingly sold them to {COMPANY.name} for ₹ {money(gross)}
+            {balance > 0 ? <>; and that I have received the balance of ₹ {money(balancePaid)}.</> : '.'}
+          </>
+        ) : (
+          <>
+            I, {customer.name}, confirm that the ornaments described above are my own property, that I have willingly sold them to {COMPANY.name}, and
+            that I have received the amount stated above.
+          </>
+        )}
       </section>
 
       <section className="iv-terms">

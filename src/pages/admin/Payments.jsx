@@ -71,7 +71,21 @@ export default function Payments() {
           { key: 'customer', header: 'Customer', mobile: 'title', sort: (s) => customerById[s.customerId]?.name, render: (s) => <div><Text size="sm" fw={500}>{customerById[s.customerId]?.name}</Text><Text size="xs" c="dimmed">{customerById[s.customerId]?.mobile}</Text></div> },
           { key: 'type', header: 'Type', mobile: 'badge', render: (s) => <Badge variant="light" color={isPledge(s) ? 'violet' : 'gold'}>{TXN_TYPES[s.txnModel]}</Badge> },
           { key: 'mode', header: 'Pay by', render: (s) => <Text size="sm">{payoutLabel(s.payoutMode)}</Text> },
-          { key: 'amount', header: 'Amount', align: 'right', sort: payable, render: (s) => <Text size="sm" fw={600} className="num">{inr(payable(s))}</Text> },
+          {
+            key: 'amount', header: 'Amount', align: 'right', sort: payable,
+            render: (s) => {
+              const sum = saleSummary(s);
+              return (
+                <div>
+                  <Text size="sm" fw={600} className="num">{inr(payable(s))}</Text>
+                  {isPledge(s) && sum.balance > 0 && (
+                    <Text size="xs" c="dimmed" className="num">release {inr(sum.releasePaid)} · balance {inr(sum.balancePaid)}</Text>
+                  )}
+                  {isPledge(s) && tab === 'due' && s.pledge?.balance == null && <Text size="xs" c="dimmed">balance not entered yet</Text>}
+                </div>
+              );
+            },
+          },
           tab === 'due'
             ? {
                 key: 'next', header: 'Next step', render: (s) => (isPledge(s)

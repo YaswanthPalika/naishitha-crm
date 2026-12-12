@@ -217,6 +217,13 @@ export function SaleDrawer({ sale, customer, branch, onClose }) {
             <InfoRow label="Gross weight">{sale.pledge?.gross ? `${Number(sale.pledge.gross).toFixed(3)} g @ ${sale.pledge.purity}%` : ''}</InfoRow>
             <InfoRow label="Principal">{inr(sale.pledge?.principal)}</InfoRow>
             <InfoRow label="Interest">{inr(sale.pledge?.interest || 0)}</InfoRow>
+            {sale.pledge?.balance != null && (
+              <>
+                <InfoRow label="Balance to customer">{inr(sale.pledge.balance)}</InfoRow>
+                {sale.pledge.balanceNote && <InfoRow label="Re-check note">{sale.pledge.balanceNote}</InfoRow>}
+                <InfoRow label="Total purchase price">{inr(sum.final)}</InfoRow>
+              </>
+            )}
             <InfoRow label="Gold value (today)">{inr(pc?.goldValue)}</InfoRow>
           </Section>
         )}
@@ -403,6 +410,7 @@ export default function Approvals() {
               <div>
                 <Text size="sm" fw={600} className="num">{inr(s.approvedAmount ?? s.totals?.offer)}</Text>
                 {s.override && s.status === 'pending' && <Text size="xs" c="orange.8">override {inr(s.override.amount)}</Text>}
+                {s.txnModel === 'pledge_release' && Number(s.pledge?.balance) > 0 && <Text size="xs" c="grape.7" className="num">+ balance {inr(s.pledge.balance)}</Text>}
               </div>
             ),
           },

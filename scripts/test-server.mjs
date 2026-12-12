@@ -151,6 +151,38 @@ if (realBefore.register && !realBefore.register.closedAt) {
   ok(Math.abs(after.opening - (realBefore.register.opening + 1000)) < 0.01, 'gst opening converted to real cash', [after.opening, realBefore.register.opening]);
 } else console.log('skip: no open register today for', br);
 
+// Gold in pledge: balance entered at the re-check, release + balance on the bill
+const plStage = (id) => state(records).sales.find((x) => x.id === id);
+const pl = state(records).sales.find((x) => x.txnModel === 'pledge_release' && x.branchId === 'br-1' && ['pending', 'approved'].includes(x.status));
+if (pl) {
+  if (pl.status === 'pending') {
+    r = await svc(SUP, 'decideSale', pl.id, { approve: true, amount: pl.totals?.offer, note: '' }, {});
+    ok(r.status === 200, 'super approves pledge', r.body);
+  }
+  while (['approved', 'wired'].includes(plStage(pl.id).pledgeStage)) {
+    r = await svc(MGR, 'advancePledgeStage', pl.id, {});
+    ok(r.status === 200, `manager marks pledge step after ${plStage(pl.id).pledgeStage}`, r.body);
+    if (r.status !== 200) break;
+  }
+  const release = plStage(pl.id).approvedAmount;
+  r = await svc(MGR, 'advancePledgeStage', pl.id, {});
+  ok(r.status === 400 && /balance/i.test(r.body.error), 're-check needs the balance', r.body);
+  r = await svc(MGR, 'advancePledgeStage', pl.id, {}, { balance: -5 });
+  ok(r.status === 400, 'negative balance refused', r.body);
+  r = await svc(MGR, 'advancePledgeStage', pl.id, {}, { balance: 50000, balanceNote: 'weights match' });
+  ok(r.status === 200 && plStage(pl.id).pledgeStage === 'rechecked' && plStage(pl.id).pledge.balance === 50000, 'manager enters balance at re-check', r.body);
+  r = await svc(MGR, 'advancePledgeStage', pl.id, {});
+  ok(r.status === 400, 'manager cannot close the pledge', r.body);
+  r = await svc(SUP, 'advancePledgeStage', pl.id, {});
+  ok(r.status === 200 && plStage(pl.id).status === 'billed', 'head office closes pledge in one step', r.body);
+  const bill = state(records).transactions.find((t) => t.id === plStage(pl.id).transactionId);
+  ok(
+    bill && bill.releaseAmount === release && bill.balanceAmount === 50000 && Math.abs(bill.amount - (release + 50000)) < 0.01 && Math.abs(bill.accountAmount - (release + 50000)) < 0.01 && bill.cashAmount === 0,
+    'pledge bill has release + balance',
+    bill && { releaseAmount: bill.releaseAmount, balanceAmount: bill.balanceAmount, amount: bill.amount, accountAmount: bill.accountAmount },
+  );
+} else console.log('skip: no open demo pledge in br-1');
+
 // Password changes end old sessions
 r = await svc(SUP, 'updateUser', 'u-2', { ...full.users.find((u) => u.id === 'u-2'), role: 'manager', password: 'newpass99' }, {});
 ok(r.status === 200, 'super resets manager password', r.body);

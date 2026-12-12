@@ -72,7 +72,9 @@ async function newPassword(label) {
 const seed = buildSeed();
 let collections;
 if (mode === 'demo') {
-  const demo = buildDemoSales({ customers: seed.customers, branches: seed.branches, rates: seed.rates, users: seed.users, existingSales: seed.sales });
+  // buildSeed() already includes the demo sales; only add them if it ever stops doing so (no duplicate ids).
+  const hasDemo = seed.sales.some((s) => String(s.id).startsWith('sale-demo-'));
+  const demo = hasDemo ? [] : buildDemoSales({ customers: seed.customers, branches: seed.branches, rates: seed.rates, users: seed.users, existingSales: seed.sales });
   collections = { ...seed, sales: [...demo, ...seed.sales] };
 } else {
   const at = new Date().toISOString();

@@ -1267,6 +1267,9 @@ export async function billSale(id, user, payment = null) {
   requireBranchAccess(user, sale.branchId);
   if (sale.status !== 'approved') fail('Only approved sales can be billed.');
   const sum = saleSummary(sale);
+  const isPledge = sale.txnModel === 'pledge_release';
+  // Pledge: the payout mode covers both the release and the balance (all cash from the branch register,
+  // or all by bank transfer), so the register / Funds see every rupee paid out in cash.
   const cashPart = sale.payoutMode === 'cash' ? sum.payable : sale.payoutMode === 'account' ? 0 : round2(sale.cashPart);
   // Paid by head office (payment recorded in Approvals) → the branch cash register isn't touched.
   const byHeadOffice = !!payment;
@@ -1302,6 +1305,16 @@ export async function billSale(id, user, payment = null) {
     payoutMode: sale.payoutMode,
     cashAmount: cashPart,
     accountAmount: round2(sum.payable - cashPart),
+    ...(isPledge
+      ? {
+          releaseAmount: sum.release,
+          releasePaid: sum.releasePaid,
+          balanceAmount: sum.balance,
+          balancePaid: sum.balancePaid,
+          lender: sale.pledge?.institution ?? '',
+          pledgeSlipNo: sale.pledge?.slipNo ?? '',
+        }
+      : {}),
     status: 'paid',
     cancelReason: '',
     payment: byHeadOffice
@@ -1311,7 +1324,13 @@ export async function billSale(id, user, payment = null) {
     createdBy: user.id,
   });
   if (cashPart > 0 && !byHeadOffice) {
-    addCashEntry({ branchId: sale.branchId, kind: 'out', category: 'payout', amount: cashPart, note: `Payout to ${customer.name}`, ref: txn.billNo }, user);
+    if (isPledge && sum.balancePaid > 0) {
+      // Two lines in the register, so the branch can match each one: the lender, then the customer.
+      addCashEntry({ branchId: sale.branchId, kind: 'out', category: 'payout', amount: sum.releasePaid, note: `Pledge release to ${sale.pledge?.institution || 'lender'} for ${customer.name}`, ref: txn.billNo }, user);
+      addCashEntry({ branchId: sale.branchId, kind: 'out', category: 'payout', amount: sum.balancePaid, note: `Pledge balance to ${customer.name}`, ref: txn.billNo }, user);
+    } else {
+      addCashEntry({ branchId: sale.branchId, kind: 'out', category: 'payout', amount: cashPart, note: isPledge ? `Pledge release to ${sale.pledge?.institution || 'lender'} for ${customer.name}` : `Payout to ${customer.name}`, ref: txn.billNo }, user);
+    }
   }
   update('customers', customer.id, { lastVisitAt: nowIso() });
   touchLeadByMobile(sale.branchId, customer.mobile, 'converted', customer.id);
@@ -1319,8 +1338,21 @@ export async function billSale(id, user, payment = null) {
   return update('sales', id, { status: 'billed', transactionId: txn.id, billedAt: nowIso() });
 }
 
-/** Gold in pledge: moves an approved pledge to its next step. The last step generates the bill. */
-export async function advancePledgeStage(id, user) {
+/** Balance to the customer: a number ≥ 0 that, with GST withheld, still covers the GST. */
+function cleanBalance(sale, value) {
+  if (value === '' || value == null || !Number.isFinite(Number(value))) fail('Enter the balance amount paid to the customer (0 if none).', 'balance');
+  const balance = round2(Number(value));
+  if (balance < 0) fail('The balance cannot be less than zero.', 'balance');
+  const sum = saleSummary({ ...sale, pledge: { ...sale.pledge, balance } });
+  if (balance > 0 && sum.balancePaid < 0) fail(`The balance must be at least the GST withheld (${inr(sum.gst)}).`, 'balance');
+  return balance;
+}
+
+/**
+ * Gold in pledge: moves an approved pledge to its next step. The last step generates the bill.
+ * "Gold re-checked" records the balance to pay the customer on top of the release ({ balance, balanceNote }).
+ */
+export async function advancePledgeStage(id, user, details = {}) {
   requireRole(user, 'admin', 'manager');
   const sale = find('sales', id);
   if (!sale) fail('Sale not found.');
@@ -1329,7 +1361,17 @@ export async function advancePledgeStage(id, user) {
   const next = nextPledgeStage(sale);
   if (!next) fail('This pledge is already closed.');
   if (next.by === 'admin' && user.role !== 'admin') fail(`"${next.label}" is marked by head office.`);
+  const d = details && typeof details === 'object' ? details : {};
+  if (next.key === 'rechecked') {
+    const balance = cleanBalance(sale, d.balance);
+    const pledge = { ...sale.pledge, balance, balanceNote: String(d.balanceNote ?? '').trim().slice(0, 300), balanceBy: user.id, balanceAt: nowIso() };
+    const totals = saleSummary({ ...sale, pledge });
+    audit(user, 'pledge_balance', 'sales', id, `Pledge ${sale.ref}: gold re-checked, balance to customer ${inr(balance)} · total ${inr(totals.final)}`);
+    await sleep();
+    return update('sales', id, { pledge, totals, pledgeStage: next.key, [`stageAt_${next.key}`]: nowIso(), [`stageBy_${next.key}`]: user.id });
+  }
   if (next.key === 'closed') {
+    // One click: the bill is made from the release + the balance entered at the re-check.
     await billSale(id, user);
     return update('sales', id, { pledgeStage: 'closed', [`stageAt_${next.key}`]: nowIso(), [`stageBy_${next.key}`]: user.id });
   }

@@ -72,8 +72,8 @@ export const PLEDGE_STAGES = [
   { key: 'approved', label: 'Approved', by: 'admin' },
   { key: 'wired', label: 'Release wired', by: 'branch', hint: 'Release amount sent to the pledge institution' },
   { key: 'sent', label: 'Executive sent', by: 'branch', hint: 'Executive goes to collect the gold' },
-  { key: 'rechecked', label: 'Gold re-checked', by: 'branch', hint: 'Ornaments weighed and tested at the branch' },
-  { key: 'closed', label: 'Balance paid & closed', by: 'admin', hint: 'Head office settles any balance, closes the pledge and the bill is generated' },
+  { key: 'rechecked', label: 'Gold re-checked', by: 'branch', hint: 'Ornaments weighed and tested at the branch; enter the balance to pay the customer' },
+  { key: 'closed', label: 'Balance paid & closed', by: 'admin', hint: 'Head office closes the pledge; the bill is generated with the release and the balance' },
 ];
 
 /** Index of the last finished step (older records may still say 'balance'). */

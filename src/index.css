@@ -238,14 +238,6 @@ body {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
   z-index: 1;
 }
-.optional-toggle {
-  padding: 6px 10px;
-  border-radius: var(--mantine-radius-md);
-  border: 1px dashed var(--mantine-color-default-border);
-}
-.optional-toggle:hover { background: var(--mantine-color-default-hover); }
-.optional-chevron { transition: transform 150ms ease; }
-.optional-chevron[data-open] { transform: rotate(90deg); }
 .release-box { background: var(--mantine-color-yellow-light); }
 .ltv-box[data-band='green'] { border-color: var(--mantine-color-green-6); background: var(--mantine-color-green-light); }
 .ltv-box[data-band='orange'] { border-color: var(--mantine-color-orange-6); background: var(--mantine-color-orange-light); }
@@ -279,10 +271,16 @@ body {
 .pledge-stepper .mantine-Stepper-separator { margin-inline: 6px; }
 @media (max-width: 62em) {
   .pledge-bar { padding: 10px 12px; }
-  .pledge-bar-inner { flex-wrap: wrap; }
-  .pledge-stepper { overflow-x: auto; padding-bottom: 4px; }
-  .pledge-bar-spacer { height: 230px; }
+  /* Steps on top, the button full width underneath (never side by side on small screens). */
+  .pledge-bar-inner[data-stacked] { flex-direction: column; align-items: stretch; }
+  .pledge-stepper-scroll:not([data-vertical]) { overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .pledge-stepper-scroll:not([data-vertical])::-webkit-scrollbar { display: none; }
+  .pledge-stepper-scroll:not([data-vertical]) .pledge-stepper { min-width: max-content; }
+  .pledge-bar-spacer { height: 210px; }
 }
+/* Vertical steps (admin drawer on phones): wrap long labels instead of forcing one line. */
+.pledge-stepper-scroll[data-vertical] .mantine-Stepper-stepLabel,
+.pledge-stepper-scroll[data-vertical] .mantine-Stepper-stepDescription { white-space: normal; }
 
 /* Locked / read-only fields: keep the value easy to read (Mantine greys it out by default) */
 .mantine-Input-input:disabled,

@@ -3,13 +3,14 @@ import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ActionIcon, Alert, Anchor, Badge, Box, Button, Card, Collapse, FileButton, Grid, Group, Loader, NumberInput, Paper,
-  Portal, Radio, Select, SimpleGrid, Stack, Stepper, Switch, Text, TextInput, ThemeIcon, Tooltip, UnstyledButton,
+  Portal, Radio, Select, SimpleGrid, Stack, Stepper, Switch, Text, TextInput, ThemeIcon, Tooltip,
 } from '@mantine/core';
 import { modals } from '@mantine/modals';
+import { useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { focusFirstError } from '../lib/focusError';
 import {
-  IconAlertTriangle, IconBuildingBank, IconCheck, IconChevronRight, IconTimeline, IconCircleCheck, IconClockHour4, IconDeviceFloppy, IconDiamond, IconFileCheck,
+  IconAlertTriangle, IconBuildingBank, IconCheck, IconTimeline, IconCircleCheck, IconClockHour4, IconDeviceFloppy, IconDiamond, IconFileCheck,
   IconHourglass, IconId, IconLock, IconPrinter, IconReceipt, IconSend, IconTrash, IconVideo, IconX,
 } from '@tabler/icons-react';
 import { useAuth } from '../auth/AuthContext';
@@ -18,6 +19,7 @@ import { advancePledgeStage, billSale, saveSale, submitSale } from '../data/serv
 import { registerSummary } from '../data/selectors';
 import { GST_PCT, KARATS, KYC_DOCS, PAYOUT_MODES, PLEDGE_STAGES, nextPledgeStage, pledgeStageIndex, RELATIONS, SALE_STATUS, TXN_TYPES } from '../config';
 import { OrnamentTable } from './OrnamentTable';
+import { FormModal } from './ui';
 import { PhotoInput } from './PhotoInput';
 import { blankPledge, blankRow, purityFor, saleSummary } from '../lib/saleCalc';
 import { fmtDateTime, inr, round2, todayKey } from '../lib/format';
@@ -152,6 +154,69 @@ function PledgeSlipCard({ p, setP, sum, rate24, errorFor = () => undefined }) {
   );
 }
 
+/** Gold in pledge · "Gold re-checked" (branch): the balance paid to the customer on top of the release. */
+function PledgeBalanceModal({ sale, onClose, onDone }) {
+  const { user } = useAuth();
+  const advance = useAction(advancePledgeStage, { success: 'Gold re-checked · balance sent to head office' });
+  const [balance, setBalance] = useState(sale.pledge?.balance ?? '');
+  const [note, setNote] = useState('');
+  const sum = saleSummary({ ...sale, pledge: { ...sale.pledge, balance: Number(balance) || 0 } });
+  const goldValue = sum.pledge?.goldValue ?? 0;
+  const over = goldValue > 0 && sum.final > goldValue;
+
+  const submit = async () => {
+    if (await advance.run(sale.id, user, { balance, balanceNote: note })) onDone();
+  };
+
+  return (
+    <FormModal title="Gold re-checked · balance to customer" size="md" onClose={onClose}>
+      <Stack gap="sm">
+        <Paper withBorder p="sm" radius="md">
+          <Line label={`Release paid to ${sale.pledge?.institution || 'lender'}`} value={inr(sum.release)} sub={`slip ${sale.pledge?.slipNo || '—'}`} />
+          <Line label="Gold value at the day's rate" value={goldValue ? inr(goldValue) : '—'} sub={sale.pledge?.gross ? `${Number(sale.pledge.gross).toFixed(3)} g @ ${sale.pledge.purity}%` : undefined} />
+        </Paper>
+        <NumberInput
+          label="Balance amount paid to the customer"
+          description="On top of the release. Enter 0 if there is no balance."
+          withAsterisk
+          prefix="₹"
+          thousandSeparator=","
+          thousandsGroupStyle="lakh"
+          decimalScale={2}
+          min={0}
+          hideControls
+          data-autofocus
+          value={balance}
+          onChange={setBalance}
+        />
+        <TextInput label="Note" placeholder="Optional, e.g. weight after re-check" value={note} onChange={(e) => setNote(e.currentTarget.value)} />
+        <Paper withBorder p="sm" radius="md" bg="var(--mantine-color-gray-light)">
+          <Line label="Total purchase price" value={inr(sum.final)} sub="release + balance" />
+          {sum.gst > 0 && <Line label={`− GST ${GST_PCT}% withheld`} value={inr(sum.gst)} sub={sum.balance > 0 ? 'from the balance' : 'from the release'} />}
+          {sum.balance > 0 && <Line label="Customer receives" value={inr(sum.balancePaid)} />}
+          {goldValue > 0 && <Line label="Left from gold value" value={inr(round2(goldValue - sum.final))} sub="company margin" />}
+        </Paper>
+        <Text size="xs" c="dimmed">
+          {sale.payoutMode === 'cash'
+            ? "Paid in cash: the release and the balance both come out of this branch's register (Funds) when head office closes the pledge."
+            : 'Paid by bank transfer: the branch register (Funds) is not touched.'}
+        </Text>
+        {over && (
+          <Alert color="red" p="xs" icon={<IconAlertTriangle size={16} />}>
+            Release + balance ({inr(sum.final)}) is more than the gold value ({inr(goldValue)}). Check the amount before going on.
+          </Alert>
+        )}
+        <Group justify="flex-end" gap="xs">
+          <Button variant="default" onClick={onClose}>Cancel</Button>
+          <Button onClick={submit} loading={advance.loading} disabled={balance === '' || balance == null} leftSection={<IconCheck size={18} />}>
+            Save & mark re-checked
+          </Button>
+        </Group>
+      </Stack>
+    </FormModal>
+  );
+}
+
 /**
  * Gold in pledge · steps after approval. Head office marks its own steps (approval, balance paid);
  * the branch manager marks the rest. `floating` pins it to the bottom of the screen like a bottom bar
@@ -160,17 +225,33 @@ function PledgeSlipCard({ p, setP, sum, rate24, errorFor = () => undefined }) {
 export function PledgeProgress({ sale, floating = false }) {
   const { user, can } = useAuth();
   const advance = useAction(advancePledgeStage, { success: (x) => (x.pledgeStage === 'closed' ? 'Pledge closed and bill generated' : 'Progress updated') });
+  const [balanceOpen, setBalanceOpen] = useState(false);
+  // Phones and narrow drawers: stack the steps above a full-width button instead of side by side.
+  const narrow = useMediaQuery('(max-width: 62em)');
+  const phone = useMediaQuery('(max-width: 48em)');
+  const vertical = phone && !floating; // in a card (admin drawer) the steps read top to bottom
+  const scroller = useRef(null);
   const current = pledgeStageIndex(sale);
   const next = nextPledgeStage(sale);
   const isAdmin = user?.role === 'admin';
   const mine = next && sale.status === 'approved' && (isAdmin || (next.by === 'branch' && can('bill.convert')));
   const waitingForHo = next && !mine && next.by === 'admin';
   const doneCount = current + 1;
+  // The re-check asks for the balance first; every other step (closing included) is a single tap.
+  const hasBalance = sale.pledge?.balance != null && (current >= 3 || sale.status === 'billed');
+
+  // Swipeable steps: bring the step being worked on into view.
+  useEffect(() => {
+    const box = scroller.current;
+    if (!box || vertical) return;
+    const step = box.querySelectorAll('.mantine-Stepper-step')[Math.min(doneCount, PLEDGE_STAGES.length - 1)];
+    if (step) box.scrollLeft = Math.max(0, step.offsetLeft - box.clientWidth / 2 + step.clientWidth / 2);
+  }, [doneCount, vertical, narrow]);
 
   const action = !next ? (
     <Badge color="green" size="xl" leftSection={<IconCheck size={16} />}>Pledge closed</Badge>
   ) : mine ? (
-    <Button size="md" onClick={() => advance.run(sale.id, user)} loading={advance.loading} leftSection={next.key === 'closed' ? <IconReceipt size={18} /> : <IconCheck size={18} />}>
+    <Button size="md" fullWidth={narrow} onClick={() => (next.key === 'rechecked' ? setBalanceOpen(true) : advance.run(sale.id, user))} loading={advance.loading} leftSection={next.key === 'closed' ? <IconReceipt size={18} /> : <IconCheck size={18} />}>
       {next.key === 'closed' ? 'Close & generate bill' : `Mark "${next.label}" done`}
     </Button>
   ) : waitingForHo ? (
@@ -186,15 +267,21 @@ export function PledgeProgress({ sale, floating = false }) {
   ) : null;
 
   const body = (
-    <Group justify="space-between" align="center" gap="lg" wrap="nowrap" className="pledge-bar-inner">
-      <Box style={{ flex: 1, minWidth: 0 }}>
+    <Group justify="space-between" align="center" gap={narrow ? 'sm' : 'lg'} wrap="nowrap" className="pledge-bar-inner" data-stacked={narrow || undefined}>
+      <Box style={{ flex: 1, minWidth: 0, width: narrow ? '100%' : undefined }}>
         <Group gap={8} mb={8} wrap="nowrap">
           <IconTimeline size={18} color="var(--mantine-primary-color-filled)" />
           <Text fw={700}>Pledge progress</Text>
           <Badge variant="light" color={next ? 'gold' : 'green'}>{doneCount}/{PLEDGE_STAGES.length}</Badge>
           {next && <Text size="sm" c="dimmed" truncate visibleFrom="md">· next: <b>{next.label}</b>{next.hint ? ` — ${next.hint}` : ''}</Text>}
         </Group>
-        <Stepper active={next ? doneCount : PLEDGE_STAGES.length} size="sm" iconSize={30} color="green" allowNextStepsSelect={false} className="pledge-stepper">
+        {hasBalance && (
+          <Text size="xs" c="dimmed" mb={6} className="num">
+            Release <b>{inr(saleSummary(sale).release)}</b> + balance to customer <b>{inr(sale.pledge.balance)}</b> = <b>{inr(saleSummary(sale).final)}</b>
+          </Text>
+        )}
+        <div ref={scroller} className="pledge-stepper-scroll" data-vertical={vertical || undefined}>
+        <Stepper active={next ? doneCount : PLEDGE_STAGES.length} orientation={vertical ? 'vertical' : 'horizontal'} size="sm" iconSize={vertical ? 26 : 30} color="green" allowNextStepsSelect={false} className="pledge-stepper">
           {PLEDGE_STAGES.map((st) => {
             const at = sale[`stageAt_${st.key}`] ?? (st.key === 'approved' ? sale.decidedAt : null);
             return (
@@ -208,13 +295,15 @@ export function PledgeProgress({ sale, floating = false }) {
             );
           })}
         </Stepper>
+        </div>
       </Box>
-      {action && <Box style={{ flexShrink: 0 }}>{action}</Box>}
+      {action && <Box style={{ flexShrink: 0, width: narrow ? '100%' : undefined }}>{action}</Box>}
     </Group>
   );
+  const modal = balanceOpen && <PledgeBalanceModal sale={sale} onClose={() => setBalanceOpen(false)} onDone={() => setBalanceOpen(false)} />;
 
   if (!floating) {
-    return <Card padding="md" withBorder>{body}</Card>;
+    return <Card padding="md" withBorder>{body}{modal}</Card>;
   }
   return (
     <>
@@ -222,6 +311,7 @@ export function PledgeProgress({ sale, floating = false }) {
       <Portal>
         <div className="pledge-bar fade-in">{body}</div>
       </Portal>
+      {modal}
     </>
   );
 }
@@ -377,7 +467,6 @@ export function SaleSection({ sale, customer, beforeSubmit, onNext, onCustomerEr
           if (err.field?.startsWith('customer.')) {
             onCustomerError?.(err.field.slice('customer.'.length), err.message);
           } else if (err.field) {
-            if (err.field.startsWith('docs.')) setShowOptional(true);
             setErrors({ [err.field]: err.message });
           }
           focusFirstError();
@@ -398,10 +487,6 @@ export function SaleSection({ sale, customer, beforeSubmit, onNext, onCustomerEr
         : null;
 
   const docRequired = (doc) => !!doc.required;
-  const optionalDocs = KYC_DOCS.filter((x) => !x.required);
-  const optionalUploaded = optionalDocs.filter((x) => d.docs?.[x.key]?.length).length;
-  const [showOptional, setShowOptional] = useState(null); // null = automatic: open only if something is uploaded
-  const optionalOpen = showOptional ?? optionalUploaded > 0;
 
   const renderDoc = (doc) => {
     const req = docRequired(doc);
@@ -415,6 +500,7 @@ export function SaleSection({ sale, customer, beforeSubmit, onNext, onCustomerEr
               {doc.label}
               {req && <Text span c="red"> *</Text>}
             </Text>
+            {!req && !has && <Badge size="xs" color="gray" variant="light">Optional</Badge>}
             {has && <Badge size="xs" color="green">Uploaded</Badge>}
           </Group>
           <Box w={{ base: '100%', sm: 460 }}>
@@ -622,24 +708,9 @@ export function SaleSection({ sale, customer, beforeSubmit, onNext, onCustomerEr
             <Card padding="md" h="100%">
               <Step n={pledge ? 4 : 3} title="KYC & documents" hint="only the customer photo is required" done={docsDone} right={<Badge color={docsDone ? 'green' : 'gray'} variant="light">{KYC_DOCS.filter((x) => d.docs?.[x.key]?.length).length}/{KYC_DOCS.length} uploaded</Badge>} />
               <Stack gap="xs">
+                {/* Required first, then the optional ones, all always visible. */}
                 {KYC_DOCS.filter(docRequired).map(renderDoc)}
-                {optionalDocs.length > 0 && (
-                  <>
-                    <UnstyledButton onClick={() => setShowOptional((o) => !o)} className="optional-toggle" type="button">
-                      <Group gap={6} justify="space-between">
-                        <Group gap={6}>
-                          <IconChevronRight size={14} className="optional-chevron" data-open={optionalOpen || undefined} />
-                          <Text size="sm" fw={500}>Optional documents</Text>
-                          <Text size="xs" c="dimmed">{optionalDocs.map((x) => x.label.split(' (')[0]).join(' · ')}</Text>
-                        </Group>
-                        {optionalUploaded > 0 && <Badge size="xs" color="green" variant="light">{optionalUploaded} uploaded</Badge>}
-                      </Group>
-                    </UnstyledButton>
-                    <Collapse expanded={optionalOpen}>
-                      <Stack gap="xs">{optionalDocs.map(renderDoc)}</Stack>
-                    </Collapse>
-                  </>
-                )}
+                {KYC_DOCS.filter((x) => !docRequired(x)).map(renderDoc)}
               </Stack>
             </Card>
           </Grid.Col>
