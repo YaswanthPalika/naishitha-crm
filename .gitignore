@@ -38,3 +38,6 @@ supabase/seed-*.sql
 supabase/.temp/
 supabase/functions/api/core.js
 server/userArgs.generated.js
+
+# Personal Claude Code settings
+.claude/settings.local.json
